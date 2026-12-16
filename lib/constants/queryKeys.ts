@@ -1,0 +1,15 @@
+export const queryKeys = {
+  locations: ["locations"] as const,
+  brands: ["brands"] as const,
+  chemicals: ["chemicals"] as const,
+  items: ["items"] as const,
+  stock: ["stock"] as const,
+  movements: ["movements"] as const,
+  suppliers: ["suppliers"] as const,
+  customers: ["customers"] as const,
+  purchases: ["purchases"] as const,
+  sales: ["sales"] as const,
+  transfers: ["transfers"] as const,
+  conversions: ["conversions"] as const,
+  productions: ["productions"] as const,
+} as const;
