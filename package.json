@@ -1,8 +1,8 @@
 {
-  "name": "admin-panel-template",
+  "name": "heighta-inventry-web",
   "version": "1.0.0",
   "private": true,
-  "description": "A reusable Next.js admin panel template with authentication, dark mode, sidebar, and common UI components.",
+  "description": "Heighta International Chemical Inventory System web frontend.",
   "scripts": {
     "dev": "next dev --turbopack",
     "build": "next build",
