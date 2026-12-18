@@ -87,9 +87,11 @@ export default function NewProductionPage() {
     () =>
       inputs.map((row) => {
         const item = activeItems.find((i) => i.id === row.itemId);
+
         const totalQty = Number(
           (Number(row.qtyPerUnit || 0) * Number(outputQty || 0)).toFixed(3)
         );
+
         const available = getAvailable(row.itemId);
 
         const insufficient =
