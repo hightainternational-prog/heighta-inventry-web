@@ -26,14 +26,14 @@ import {
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  isApiConnected,
   useCreateTransfer,
-  useItems,
   useLocations,
+  useStock,
 } from "@/hooks/api/useInventory";
 import { usePageTitle } from "@/hooks/usePageTitle";
-import { useInventoryStore } from "@/store/inventoryStore";
 import { validateTransactionLines } from "@/types/dto/item.dto";
-import type { TransactionLineItem } from "@/types/inventory";
+import type { Item, TransactionLineItem } from "@/types/inventory";
 
 const transferSchema = z
   .object({
@@ -53,14 +53,22 @@ export default function NewTransferPage() {
   usePageTitle("New Transfer");
 
   const router = useRouter();
-  const { data: locations = [] } = useLocations();
-  const { data: items = [] } = useItems();
-  const stock = useInventoryStore((s) => s.stock);
+
+  const { data: locations = [], isLoading: isLoadingLocations } = useLocations({
+    isActive: true,
+  });
+
+  const { data: stock = [] } = useStock();
+
   const createTransfer = useCreateTransfer();
 
   const [rows, setRows] = useState<TransactionLineItem[]>([
     { itemId: "", qty: 1 },
   ]);
+
+  const [resolvedItemsById, setResolvedItemsById] = useState<
+    Record<string, Item>
+  >({});
 
   const form = useForm<TransferFormValues>({
     resolver: zodResolver(transferSchema),
@@ -93,7 +101,8 @@ export default function NewTransferPage() {
       return;
     }
 
-    const lineErr = validateTransactionLines(validRows, items);
+    const resolvedItems = Object.values(resolvedItemsById);
+    const lineErr = validateTransactionLines(validRows, resolvedItems);
 
     if (lineErr) {
       toast.error(lineErr);
@@ -101,7 +110,7 @@ export default function NewTransferPage() {
       return;
     }
 
-    if (hasInsufficient) {
+    if (!isApiConnected && hasInsufficient) {
       toast.error("Insufficient stock in the source warehouse.");
 
       return;
@@ -117,8 +126,6 @@ export default function NewTransferPage() {
 
     router.push(`/transfers/${created.id}`);
   };
-
-  const activeLocations = locations.filter((l) => l.status === "active");
 
   return (
     <div className="space-y-5 p-4 md:p-6 max-w-5xl mx-auto">
@@ -145,7 +152,7 @@ export default function NewTransferPage() {
                     <FormLabel>From Warehouse *</FormLabel>
                     <FormControl>
                       <SearchableCombobox
-                        options={activeLocations.map((l) => ({
+                        options={locations.map((l) => ({
                           value: l.id,
                           label: `${l.code} — ${l.name}`,
                           sublabel: l.address,
@@ -153,6 +160,7 @@ export default function NewTransferPage() {
                         value={field.value}
                         onChange={field.onChange}
                         placeholder="Select source warehouse..."
+                        isLoading={isLoadingLocations}
                         error={Boolean(fieldState.error)}
                       />
                     </FormControl>
@@ -169,7 +177,7 @@ export default function NewTransferPage() {
                     <FormLabel>To Warehouse *</FormLabel>
                     <FormControl>
                       <SearchableCombobox
-                        options={activeLocations.map((l) => ({
+                        options={locations.map((l) => ({
                           value: l.id,
                           label: `${l.code} — ${l.name}`,
                           sublabel: l.address,
@@ -178,6 +186,7 @@ export default function NewTransferPage() {
                         value={field.value}
                         onChange={field.onChange}
                         placeholder="Select destination warehouse..."
+                        isLoading={isLoadingLocations}
                         error={Boolean(fieldState.error)}
                       />
                     </FormControl>
@@ -226,9 +235,9 @@ export default function NewTransferPage() {
               <LineItemsEditor
                 rows={rows}
                 onChange={setRows}
-                items={items}
                 locationId={fromLocationId}
-                blockInsufficient={true}
+                checkStockWarning={true}
+                onResolvedItemsChange={setResolvedItemsById}
               />
             </CardContent>
           </Card>
@@ -239,7 +248,7 @@ export default function NewTransferPage() {
             </Button>
             <Button
               type="submit"
-              disabled={createTransfer.isPending || hasInsufficient}
+              disabled={createTransfer.isPending || (!isApiConnected && hasInsufficient)}
               className="bg-[var(--brand-primary)] text-white hover:bg-[var(--brand-primary-dark)]"
             >
               {createTransfer.isPending ? "Saving..." : "Save Transfer"}

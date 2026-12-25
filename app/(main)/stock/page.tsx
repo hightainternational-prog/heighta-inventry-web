@@ -1,274 +1,344 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 
 import Link from "next/link";
 
-import { Search } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
+  History,
+  RotateCcw,
+  Search,
+} from "lucide-react";
 
 import { PrintButton, PrintableDocument } from "@/components/common/Letterhead";
 import { PageHeader } from "@/components/common/PageHeader";
+import { SearchableCombobox } from "@/components/common/SearchableCombobox";
+import { ItemSelect } from "@/components/items/ItemSelect";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  useChemicals,
-  useItems,
-  useLocations,
-  useStock,
-} from "@/hooks/api/useInventory";
+import { useLocations, useStockPage } from "@/hooks/api/useInventory";
 import { usePageTitle } from "@/hooks/usePageTitle";
+import { useTableState } from "@/hooks/useTableState";
 
 export default function StockPage() {
   usePageTitle("Stock");
 
-  const { data: items = [] } = useItems();
+  const table = useTableState({
+    initialLimit: 20,
+    initialSortBy: "itemCode",
+    initialSortOrder: "asc",
+  });
+
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [itemId, setItemId] = useState("");
+  const [locationId, setLocationId] = useState("");
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(table.search.trim()), 250);
+
+    return () => clearTimeout(t);
+  }, [table.search]);
+
+  const query = useMemo(
+    () => ({
+      page: table.page,
+      limit: table.limit,
+      search: debouncedSearch || undefined,
+      sortBy: table.sortBy,
+      sortOrder: table.sortOrder,
+      itemId: itemId || undefined,
+      locationId: locationId || undefined,
+    }),
+    [
+      table.page,
+      table.limit,
+      table.sortBy,
+      table.sortOrder,
+      debouncedSearch,
+      itemId,
+      locationId,
+    ]
+  );
+
+  const { data: pageData, isLoading, isError } = useStockPage(query);
+
   const { data: locations = [] } = useLocations();
-  const { data: chemicals = [] } = useChemicals();
-  const { data: stock = [] } = useStock();
 
-  const [search, setSearch] = useState("");
-  const [chemicalFilter, setChemicalFilter] = useState("all");
-  const [formFilter, setFormFilter] = useState("all");
-  const [locationFilter, setLocationFilter] = useState("all");
+  const rows = pageData?.items ?? [];
+  const total = pageData?.total ?? 0;
+  const totalPages = Math.max(1, pageData?.totalPages ?? 1);
 
-  const activeLocations = useMemo(
-    () =>
-      locationFilter === "all"
-        ? locations
-        : locations.filter((l) => l.id === locationFilter),
-    [locations, locationFilter]
-  );
+  const hasActiveFilters =
+    Boolean(table.search) || Boolean(itemId) || Boolean(locationId);
 
-  const chemMap = useMemo(
-    () => new Map(chemicals.map((c) => [c.id, c.name])),
-    [chemicals]
-  );
+  const resetFilters = () => {
+    table.setSearch("");
+    setItemId("");
+    setLocationId("");
+    table.setPage(1);
+  };
 
-  const stockLookup = useMemo(() => {
-    const map = new Map<string, number>();
+  const renderSortIcon = (col: string) => {
+    if (table.sortBy !== col) {
+      return <ArrowUpDown className="h-3 w-3 opacity-45" />;
+    }
 
-    stock.forEach((b) => {
-      map.set(`${b.itemId}::${b.locationId}`, b.qty);
-    });
+    return table.sortOrder === "asc" ? (
+      <ArrowUp className="h-3.5 w-3.5" />
+    ) : (
+      <ArrowDown className="h-3.5 w-3.5" />
+    );
+  };
 
-    return map;
-  }, [stock]);
-
-  const filteredItems = useMemo(() => {
-    const q = search.trim().toLowerCase();
-
-    return items.filter((item) => {
-      if (chemicalFilter !== "all" && item.chemicalId !== chemicalFilter) {
-        return false;
-      }
-
-      if (formFilter === "loose" && !item.isLoose) return false;
-      if (formFilter === "packed" && item.isLoose) return false;
-
-      if (q) {
-        const chemName = (chemMap.get(item.chemicalId) || "").toLowerCase();
-
-        if (
-          !item.code.toLowerCase().includes(q) &&
-          !item.name.toLowerCase().includes(q) &&
-          !chemName.includes(q)
-        ) {
-          return false;
-        }
-      }
-
-      return true;
-    });
-  }, [items, chemicalFilter, formFilter, search, chemMap]);
-
-  const columnTotals = useMemo(() => {
-    const totals: Record<string, number> = {};
-
-    activeLocations.forEach((loc) => {
-      totals[loc.id] = filteredItems.reduce(
-        (sum, item) => sum + (stockLookup.get(`${item.id}::${loc.id}`) ?? 0),
-        0
-      );
-    });
-
-    const grandTotal = Object.values(totals).reduce((a, b) => a + b, 0);
-
-    return { byLocation: totals, grandTotal };
-  }, [activeLocations, filteredItems, stockLookup]);
-
-  const selectedLocationLabel =
-    locationFilter === "all"
-      ? "All Warehouses"
-      : locations.find((l) => l.id === locationFilter)?.name || "Warehouse";
+  const selectedLocationLabel = !locationId
+    ? "All Warehouses"
+    : locations.find((l) => l.id === locationId)?.name || "Warehouse";
 
   return (
     <div className="space-y-5 p-4 md:p-6">
       <PageHeader
-        title="Stock Matrix"
-        description="Item × warehouse stock balances across all locations."
-        actions={<PrintButton label="Print Stock Report" />}
+        title="Stock Balances"
+        description="Read-only current stock quantities per item and warehouse."
+        actions={
+          <div className="flex items-center gap-2">
+            <Button asChild variant="outline" size="sm">
+              <Link href="/stock-movements">
+                <History className="mr-1.5 h-4 w-4" />
+                Movements Ledger
+              </Link>
+            </Button>
+            <PrintButton label="Print Stock Report" />
+          </div>
+        }
       />
 
       {/* Filters (hidden in print) */}
-      <div className="no-print flex flex-wrap items-center gap-3 rounded-lg border border-[#E3E8F0] dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5">
+      <div className="no-print flex flex-wrap items-center gap-2.5">
         <div className="relative w-full sm:w-64">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            value={table.search}
+            onChange={(e) => table.setSearch(e.target.value)}
             placeholder="Search item code or name..."
-            className="h-9 pl-9"
+            className="h-9 pl-9 bg-white dark:bg-slate-950 border-[#E3E8F0] dark:border-slate-700"
           />
         </div>
 
-        <Select value={locationFilter} onValueChange={setLocationFilter}>
-          <SelectTrigger className="h-9 w-[190px]">
-            <SelectValue placeholder="All Warehouses" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All Warehouses</SelectItem>
-            {locations.map((loc) => (
-              <SelectItem key={loc.id} value={loc.id}>
-                {loc.code} — {loc.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <div className="w-[210px]">
+          <ItemSelect
+            value={itemId}
+            onChange={(val) => {
+              setItemId(val);
+              table.setPage(1);
+            }}
+            placeholder="All Items"
+            allowClear
+            className="h-9"
+          />
+        </div>
 
-        <Select value={chemicalFilter} onValueChange={setChemicalFilter}>
-          <SelectTrigger className="h-9 w-[170px]">
-            <SelectValue placeholder="All Chemicals" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All Chemicals</SelectItem>
-            {chemicals.map((ch) => (
-              <SelectItem key={ch.id} value={ch.id}>
-                {ch.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <div className="w-[190px]">
+          <SearchableCombobox
+            options={locations.map((l) => ({
+              value: l.id,
+              label: `${l.code} — ${l.name}`,
+            }))}
+            value={locationId}
+            onChange={(val) => {
+              setLocationId(val);
+              table.setPage(1);
+            }}
+            placeholder="All Warehouses"
+            searchPlaceholder="Search warehouse..."
+            allowClear
+            className="h-9"
+          />
+        </div>
 
-        <Select value={formFilter} onValueChange={setFormFilter}>
-          <SelectTrigger className="h-9 w-[140px]">
-            <SelectValue placeholder="All Forms" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All Forms</SelectItem>
-            <SelectItem value="packed">Packed Only</SelectItem>
-            <SelectItem value="loose">Loose Only</SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
+        {hasActiveFilters && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={resetFilters}
+            className="h-9 px-2.5 text-xs text-slate-600 hover:text-slate-900"
+          >
+            <RotateCcw className="mr-1 h-3.5 w-3.5" />
+            Reset
+          </Button>
+        )}
 
-      {/* Screen Table */}
-      <div className="no-print overflow-hidden rounded-lg border border-[#E3E8F0] dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm">
-        <div className="max-h-[620px] overflow-auto">
-          <table className="w-full border-collapse text-sm">
-            <thead className="sticky top-0 z-10 bg-[#EBF3FC] dark:bg-slate-800 border-b border-[#E3E8F0] dark:border-slate-700 text-xs font-semibold uppercase text-[#0D3C75] dark:text-slate-200">
-              <tr>
-                <th className="px-3.5 py-2.5 text-left">Code</th>
-                <th className="px-3.5 py-2.5 text-left">Item</th>
-                <th className="px-3.5 py-2.5 text-left">Chemical</th>
-                <th className="px-3.5 py-2.5 text-left">UOM</th>
-                {activeLocations.map((loc) => (
-                  <th key={loc.id} className="px-3.5 py-2.5 text-right whitespace-nowrap">
-                    {loc.code}
-                  </th>
-                ))}
-                <th className="px-3.5 py-2.5 text-right">Total</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#E3E8F0] dark:divide-slate-800">
-              {filteredItems.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={5 + activeLocations.length}
-                    className="px-6 py-10 text-center text-sm text-slate-500"
-                  >
-                    No matching stock records.
-                  </td>
-                </tr>
-              ) : (
-                filteredItems.map((item) => {
-                  const rowTotal = activeLocations.reduce(
-                    (sum, loc) =>
-                      sum + (stockLookup.get(`${item.id}::${loc.id}`) ?? 0),
-                    0
-                  );
-
-                  return (
-                    <tr
-                      key={item.id}
-                      className="hover:bg-[#F6F8FB] dark:hover:bg-slate-800/50"
-                    >
-                      <td className="px-3.5 py-2.5 font-mono text-xs font-semibold text-[#0D3C75] dark:text-blue-300">
-                        {item.code}
-                      </td>
-                      <td className="px-3.5 py-2.5">
-                        <Link
-                          href={`/items/${item.id}`}
-                          className="font-medium text-[#1565C0] hover:underline"
-                        >
-                          {item.name}
-                        </Link>
-                      </td>
-                      <td className="px-3.5 py-2.5 text-slate-600 dark:text-slate-300">
-                        {chemMap.get(item.chemicalId) || "—"}
-                      </td>
-                      <td className="px-3.5 py-2.5">{item.uom}</td>
-                      {activeLocations.map((loc) => {
-                        const qty = stockLookup.get(`${item.id}::${loc.id}`) ?? 0;
-
-                        return (
-                          <td
-                            key={loc.id}
-                            className={`px-3.5 py-2.5 text-right tabular-nums ${
-                              qty === 0
-                                ? "text-slate-400"
-                                : "font-medium text-[#1A2233] dark:text-slate-100"
-                            }`}
-                          >
-                            {qty.toLocaleString()}
-                          </td>
-                        );
-                      })}
-                      <td className="px-3.5 py-2.5 text-right font-bold tabular-nums text-[#1565C0] dark:text-blue-400">
-                        {rowTotal.toLocaleString()}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-            {filteredItems.length > 0 && (
-              <tfoot className="bg-[#F6F8FB] dark:bg-slate-800/80 border-t-2 border-[#E3E8F0] dark:border-slate-700 font-semibold text-sm">
-                <tr>
-                  <td colSpan={4} className="px-3.5 py-2.5 text-right text-[#0D3C75] dark:text-slate-200">
-                    Column Totals
-                  </td>
-                  {activeLocations.map((loc) => (
-                    <td key={loc.id} className="px-3.5 py-2.5 text-right tabular-nums">
-                      {(columnTotals.byLocation[loc.id] ?? 0).toLocaleString()}
-                    </td>
-                  ))}
-                  <td className="px-3.5 py-2.5 text-right tabular-nums text-[#0D3C75] dark:text-blue-300">
-                    {columnTotals.grandTotal.toLocaleString()}
-                  </td>
-                </tr>
-              </tfoot>
-            )}
-          </table>
+        <div className="ml-auto text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+          {total} {total === 1 ? "record" : "records"}
         </div>
       </div>
 
-      {/* Printable Letterhead Report (visible when printing) */}
+      {/* Screen Table */}
+      <div className="no-print">
+        {isLoading ? (
+          <div className="flex h-64 flex-col items-center justify-center rounded-lg border border-[#E3E8F0] dark:border-slate-800 bg-white dark:bg-slate-900">
+            <div className="h-8 w-8 animate-spin rounded-full border-4 border-[var(--brand-primary)] border-t-transparent" />
+            <p className="mt-3 text-sm text-slate-500">Loading stock balances...</p>
+          </div>
+        ) : isError ? (
+          <div className="flex h-48 flex-col items-center justify-center rounded-lg border border-red-200 bg-red-50/40 dark:border-red-900 dark:bg-red-950/20">
+            <p className="text-sm font-medium text-[#C62828]">
+              Unable to load stock balances.
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-hidden rounded-lg border border-[#E3E8F0] dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm">
+            <div className="max-h-[620px] overflow-auto">
+              <table className="w-full border-collapse text-sm">
+                <thead className="sticky top-0 z-10 bg-[#EBF3FC] dark:bg-slate-800 border-b border-[#E3E8F0] dark:border-slate-700 text-xs font-semibold uppercase tracking-wide text-[#0D3C75] dark:text-slate-200">
+                  <tr>
+                    <th className="px-3.5 py-2.5 text-left whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => table.toggleSort("itemCode")}
+                        className="inline-flex items-center gap-1 hover:text-[var(--brand-primary)]"
+                      >
+                        Item Code
+                        {renderSortIcon("itemCode")}
+                      </button>
+                    </th>
+                    <th className="px-3.5 py-2.5 text-left whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => table.toggleSort("itemName")}
+                        className="inline-flex items-center gap-1 hover:text-[var(--brand-primary)]"
+                      >
+                        Item Name
+                        {renderSortIcon("itemName")}
+                      </button>
+                    </th>
+                    <th className="px-3.5 py-2.5 text-left whitespace-nowrap">
+                      UOM
+                    </th>
+                    <th className="px-3.5 py-2.5 text-left whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => table.toggleSort("locationCode")}
+                        className="inline-flex items-center gap-1 hover:text-[var(--brand-primary)]"
+                      >
+                        Warehouse
+                        {renderSortIcon("locationCode")}
+                      </button>
+                    </th>
+                    <th className="px-3.5 py-2.5 text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => table.toggleSort("qty")}
+                        className="inline-flex items-center gap-1 hover:text-[var(--brand-primary)]"
+                      >
+                        Qty
+                        {renderSortIcon("qty")}
+                      </button>
+                    </th>
+                    <th className="px-3.5 py-2.5 text-left whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => table.toggleSort("updatedAt")}
+                        className="inline-flex items-center gap-1 hover:text-[var(--brand-primary)]"
+                      >
+                        Updated
+                        {renderSortIcon("updatedAt")}
+                      </button>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E3E8F0] dark:divide-slate-800">
+                  {rows.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={6}
+                        className="px-6 py-12 text-center text-sm text-slate-500"
+                      >
+                        No matching stock records.
+                      </td>
+                    </tr>
+                  ) : (
+                    rows.map((row) => (
+                      <tr
+                        key={`${row.itemId}::${row.locationId}`}
+                        className="hover:bg-[#F6F8FB] dark:hover:bg-slate-800/50"
+                      >
+                        <td className="px-3.5 py-2.5 font-mono text-xs font-semibold text-[#0D3C75] dark:text-blue-300">
+                          {row.itemCode || "—"}
+                        </td>
+                        <td className="px-3.5 py-2.5">
+                          <Link
+                            href={`/items/${row.itemId}`}
+                            className="font-medium text-[#1565C0] hover:underline"
+                          >
+                            {row.itemName || "—"}
+                          </Link>
+                        </td>
+                        <td className="px-3.5 py-2.5">{row.uom || "—"}</td>
+                        <td className="px-3.5 py-2.5 text-[#1A2233] dark:text-slate-200">
+                          {row.locationCode
+                            ? row.locationName
+                              ? `${row.locationCode} — ${row.locationName}`
+                              : row.locationCode
+                            : row.locationName || "—"}
+                        </td>
+                        <td className="px-3.5 py-2.5 text-right font-bold tabular-nums text-[#1565C0] dark:text-blue-400">
+                          {row.qtyStr ?? row.qty} {row.uom || ""}
+                        </td>
+                        <td className="px-3.5 py-2.5 text-xs text-slate-500 whitespace-nowrap">
+                          {row.updatedAt
+                            ? new Date(row.updatedAt).toLocaleString()
+                            : "—"}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Pagination */}
+            <div className="flex items-center justify-between border-t border-[#E3E8F0] dark:border-slate-800 px-4 py-2.5 text-xs text-slate-600 dark:text-slate-400">
+              <span className="tabular-nums">
+                Page {table.page} of {totalPages}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 px-2.5"
+                  onClick={() => table.setPage(Math.max(1, table.page - 1))}
+                  disabled={table.page <= 1}
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                  Prev
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 px-2.5"
+                  onClick={() =>
+                    table.setPage(Math.min(totalPages, table.page + 1))
+                  }
+                  disabled={table.page >= totalPages}
+                >
+                  Next
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Printable Letterhead Report */}
       <div className="hidden print:block">
         <PrintableDocument
           title="Stock Report"
@@ -276,48 +346,37 @@ export default function StockPage() {
           date={new Date().toISOString().slice(0, 10)}
           meta={[
             { label: "Warehouse Scope", value: selectedLocationLabel },
-            { label: "Total Items Listed", value: String(filteredItems.length) },
+            { label: "Total Records Listed", value: String(rows.length) },
           ]}
           signatures={["Storekeeper", "Checked by"]}
         >
           <table className="print-table w-full border-collapse text-xs">
             <thead>
               <tr className="border-y border-black bg-slate-100">
-                <th className="px-2 py-2 text-left">Code</th>
-                <th className="px-2 py-2 text-left">Item</th>
+                <th className="px-2 py-2 text-left">Item Code</th>
+                <th className="px-2 py-2 text-left">Item Name</th>
                 <th className="px-2 py-2 text-left">UOM</th>
-                {activeLocations.map((loc) => (
-                  <th key={loc.id} className="px-2 py-2 text-right">
-                    {loc.code}
-                  </th>
-                ))}
-                <th className="px-2 py-2 text-right">Total</th>
+                <th className="px-2 py-2 text-left">Warehouse</th>
+                <th className="px-2 py-2 text-right">Qty</th>
               </tr>
             </thead>
             <tbody>
-              {filteredItems.map((item) => {
-                const rowTotal = activeLocations.reduce(
-                  (sum, loc) =>
-                    sum + (stockLookup.get(`${item.id}::${loc.id}`) ?? 0),
-                  0
-                );
-
-                return (
-                  <tr key={item.id} className="border-b border-slate-200">
-                    <td className="px-2 py-1.5 font-mono">{item.code}</td>
-                    <td className="px-2 py-1.5">{item.name}</td>
-                    <td className="px-2 py-1.5">{item.uom}</td>
-                    {activeLocations.map((loc) => (
-                      <td key={loc.id} className="px-2 py-1.5 text-right tabular-nums">
-                        {(stockLookup.get(`${item.id}::${loc.id}`) ?? 0).toLocaleString()}
-                      </td>
-                    ))}
-                    <td className="px-2 py-1.5 text-right font-semibold tabular-nums">
-                      {rowTotal.toLocaleString()}
-                    </td>
-                  </tr>
-                );
-              })}
+              {rows.map((row) => (
+                <tr
+                  key={`${row.itemId}::${row.locationId}`}
+                  className="border-b border-slate-200"
+                >
+                  <td className="px-2 py-1.5 font-mono">{row.itemCode || "—"}</td>
+                  <td className="px-2 py-1.5">{row.itemName || "—"}</td>
+                  <td className="px-2 py-1.5">{row.uom || "—"}</td>
+                  <td className="px-2 py-1.5">
+                    {row.locationCode || row.locationName || "—"}
+                  </td>
+                  <td className="px-2 py-1.5 text-right font-semibold tabular-nums">
+                    {row.qtyStr ?? row.qty}
+                  </td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </PrintableDocument>

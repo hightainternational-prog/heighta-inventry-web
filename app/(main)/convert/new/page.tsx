@@ -1,167 +1,135 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
-import { AlertCircle, ArrowRight, CheckCircle2, RefreshCw } from "lucide-react";
+import { AlertCircle, ArrowRight, CheckCircle2, Loader2, RefreshCw } from "lucide-react";
 
 import { PageHeader } from "@/components/common/PageHeader";
 import { SearchableCombobox } from "@/components/common/SearchableCombobox";
+import { ItemSelect } from "@/components/items/ItemSelect";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
-  useChemicals,
   useCreateConversion,
-  useItems,
   useLocations,
   usePreviewConversion,
 } from "@/hooks/api/useInventory";
 import { usePageTitle } from "@/hooks/usePageTitle";
-import { useInventoryStore } from "@/store/inventoryStore";
-import type { ConversionDirection, ConversionPreviewResponse } from "@/types/inventory";
 import { cn } from "@/lib/utils";
+import type {
+  ConversionDirection,
+  ConversionPreviewResponse,
+  Item,
+} from "@/types/inventory";
 
 export default function NewConversionPage() {
   usePageTitle("New Conversion");
 
   const router = useRouter();
-  const { data: locations = [] } = useLocations();
-  const { data: items = [] } = useItems();
-  const { data: chemicals = [] } = useChemicals();
-  const stock = useInventoryStore((s) => s.stock);
+
+  const { data: locations = [], isLoading: isLoadingLocations } = useLocations({
+    isActive: true,
+  });
 
   const previewMutation = usePreviewConversion();
+
   const createConversion = useCreateConversion();
 
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
-
-  const [locationId, setLocationId] = useState(
-    () => locations.find((l) => l.status === "active")?.id || ""
-  );
-
+  const [locationId, setLocationId] = useState("");
   const [direction, setDirection] = useState<ConversionDirection>("pack_to_loose");
   const [fromItemId, setFromItemId] = useState("");
+  const [fromItem, setFromItem] = useState<Item | undefined>(undefined);
   const [toItemId, setToItemId] = useState("");
-  const [qty, setQty] = useState<number>(1);
+  const [toItem, setToItem] = useState<Item | undefined>(undefined);
+  const [fromQty, setFromQty] = useState("1");
   const [note, setNote] = useState("");
   const [preview, setPreview] = useState<ConversionPreviewResponse | null>(null);
-
-  const chemMap = useMemo(
-    () => new Map(chemicals.map((c) => [c.id, c.name])),
-    [chemicals]
-  );
-
-  const activeItems = useMemo(
-    () => items.filter((i) => i.status === "active"),
-    [items]
-  );
-
-  const fromOptions = useMemo(() => {
-    const wantsLooseFrom = direction === "loose_to_pack";
-
-    return activeItems
-      .filter((i) => i.isLoose === wantsLooseFrom)
-      .map((i) => {
-        const avail = locationId
-          ? stock.find((s) => s.itemId === i.id && s.locationId === locationId)
-              ?.qty ?? 0
-          : 0;
-
-        return {
-          value: i.id,
-          label: `${i.code} — ${i.name}`,
-          sublabel: `${chemMap.get(i.chemicalId) || ""} • Avail: ${avail} ${i.uom}`,
-        };
-      });
-  }, [activeItems, direction, locationId, stock, chemMap]);
-
-  const selectedFromItem = useMemo(
-    () => activeItems.find((i) => i.id === fromItemId),
-    [activeItems, fromItemId]
-  );
-
-  const toOptions = useMemo(() => {
-    const wantsLooseTo = direction === "pack_to_loose";
-
-    return activeItems
-      .filter((i) => {
-        if (i.isLoose !== wantsLooseTo) return false;
-
-        if (selectedFromItem && i.chemicalId !== selectedFromItem.chemicalId) {
-          return false;
-        }
-
-        return true;
-      })
-      .map((i) => ({
-        value: i.id,
-        label: `${i.code} — ${i.name}`,
-        sublabel: `${chemMap.get(i.chemicalId) || ""}${
-          !i.isLoose && i.looseEquivalent
-            ? ` • 1 ${i.uom} = ${i.looseEquivalent} L/kg`
-            : ""
-        }`,
-      }));
-  }, [activeItems, direction, selectedFromItem, chemMap]);
-
-  const selectedToItem = useMemo(
-    () => activeItems.find((i) => i.id === toItemId),
-    [activeItems, toItemId]
-  );
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [isPreviewLoading, setIsPreviewLoading] = useState(false);
 
   const handleDirectionChange = (nextDir: ConversionDirection) => {
     setDirection(nextDir);
     setFromItemId("");
+    setFromItem(undefined);
     setToItemId("");
+    setToItem(undefined);
     setPreview(null);
+    setPreviewError(null);
   };
 
+  const parsedQty = Number(fromQty.trim());
+  const isQtyPositive = fromQty.trim() !== "" && Number.isFinite(parsedQty) && parsedQty > 0;
+
   useEffect(() => {
-    if (!locationId || !fromItemId || !toItemId || !qty || qty <= 0) {
+    if (!locationId || !date || !fromItemId || !toItemId || !isQtyPositive) {
       setPreview(null);
+      setPreviewError(null);
+      setIsPreviewLoading(false);
 
       return;
     }
 
     let cancelled = false;
 
-    previewMutation
-      .mutateAsync({ locationId, direction, fromItemId, toItemId, qty })
-      .then((res) => {
-        if (!cancelled) setPreview(res);
-      })
-      .catch((err: any) => {
-        if (!cancelled) {
-          setPreview({
-            valid: false,
-            error:
+    setIsPreviewLoading(true);
+    setPreviewError(null);
+
+    const timer = setTimeout(() => {
+      previewMutation
+        .mutateAsync({
+          locationId,
+          date,
+          direction,
+          fromItemId,
+          toItemId,
+          qty: parsedQty,
+          fromQty: fromQty.trim(),
+          note: note.trim() || undefined,
+        })
+        .then((res) => {
+          if (cancelled) return;
+
+          setPreview(res);
+          setPreviewError(res.valid ? null : res.error || "Conversion is not valid.");
+        })
+        .catch((err: any) => {
+          if (cancelled) return;
+
+          setPreview(null);
+          setPreviewError(
+            err?.message ||
               err?.response?.data?.message ||
-              err?.message ||
-              "Preview failed.",
-            summaryText: "",
-            fromQty: qty,
-            toQty: 0,
-            fromStockBefore: 0,
-            fromStockAfter: 0,
-            toStockBefore: 0,
-            toStockAfter: 0,
-          });
-        }
-      });
+              "Preview failed."
+          );
+        })
+        .finally(() => {
+          if (!cancelled) setIsPreviewLoading(false);
+        });
+    }, 400);
 
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [locationId, direction, fromItemId, toItemId, qty]);
+  }, [locationId, date, direction, fromItemId, toItemId, fromQty, note, isQtyPositive]);
+
+  const canSubmit =
+    Boolean(preview?.valid) &&
+    preview?.stock?.sufficient !== false &&
+    !isPreviewLoading &&
+    !previewError &&
+    !createConversion.isPending;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!preview?.valid) return;
+    if (!canSubmit) return;
 
     const created = await createConversion.mutateAsync({
       date,
@@ -169,8 +137,9 @@ export default function NewConversionPage() {
       direction,
       fromItemId,
       toItemId,
-      qty,
-      note,
+      qty: parsedQty,
+      fromQty: fromQty.trim(),
+      note: note.trim() || undefined,
     });
 
     router.push(`/convert/${created.id}`);
@@ -237,16 +206,15 @@ export default function NewConversionPage() {
               <div className="space-y-1.5">
                 <label className="text-sm font-medium">Warehouse *</label>
                 <SearchableCombobox
-                  options={locations
-                    .filter((l) => l.status === "active")
-                    .map((l) => ({
-                      value: l.id,
-                      label: `${l.code} — ${l.name}`,
-                      sublabel: l.address,
-                    }))}
+                  options={locations.map((l) => ({
+                    value: l.id,
+                    label: `${l.code} — ${l.name}`,
+                    sublabel: l.address,
+                  }))}
                   value={locationId}
                   onChange={setLocationId}
                   placeholder="Select warehouse..."
+                  isLoading={isLoadingLocations}
                 />
               </div>
 
@@ -254,20 +222,22 @@ export default function NewConversionPage() {
                 <label className="text-sm font-medium">
                   From Item ({direction === "pack_to_loose" ? "Packed" : "Loose"}) *
                 </label>
-                <SearchableCombobox
-                  options={fromOptions}
+                <ItemSelect
                   value={fromItemId}
-                  onChange={(val) => {
+                  isLoose={direction === "loose_to_pack"}
+                  onChange={(val, item) => {
                     setFromItemId(val);
-                    const nextFrom = activeItems.find((i) => i.id === val);
-                    const currTo = activeItems.find((i) => i.id === toItemId);
+                    setFromItem(item);
 
                     if (
-                      nextFrom &&
-                      currTo &&
-                      currTo.chemicalId !== nextFrom.chemicalId
+                      item &&
+                      toItem &&
+                      item.chemicalId &&
+                      toItem.chemicalId &&
+                      item.chemicalId !== toItem.chemicalId
                     ) {
                       setToItemId("");
+                      setToItem(undefined);
                     }
                   }}
                   placeholder="Select source item..."
@@ -278,13 +248,17 @@ export default function NewConversionPage() {
                 <label className="text-sm font-medium">
                   To Item ({direction === "pack_to_loose" ? "Loose" : "Packed"}) *
                 </label>
-                <SearchableCombobox
-                  options={toOptions}
+                <ItemSelect
                   value={toItemId}
-                  onChange={setToItemId}
+                  isLoose={direction === "pack_to_loose"}
+                  chemicalId={fromItem?.chemicalId || undefined}
+                  onChange={(val, item) => {
+                    setToItemId(val);
+                    setToItem(item);
+                  }}
                   placeholder={
-                    selectedFromItem
-                      ? `Select ${chemMap.get(selectedFromItem.chemicalId) || ""} target...`
+                    fromItem?.chemicalName
+                      ? `Select ${fromItem.chemicalName} target...`
                       : "Select target item..."
                   }
                   emptyText="No matching items for the selected chemical"
@@ -293,16 +267,14 @@ export default function NewConversionPage() {
 
               <div className="space-y-1.5">
                 <label className="text-sm font-medium">
-                  Quantity to Convert ({selectedFromItem?.uom || "units"}) *
+                  From Quantity ({fromItem?.uom || "units"}) *
                 </label>
                 <Input
-                  type="number"
-                  min={selectedFromItem?.isLoose ? 0.001 : 1}
-                  step={selectedFromItem?.isLoose ? "0.001" : "1"}
-                  value={qty === 0 ? "" : qty}
-                  onChange={(e) =>
-                    setQty(e.target.value === "" ? 0 : Number(e.target.value))
-                  }
+                  type="text"
+                  inputMode="decimal"
+                  value={fromQty}
+                  onChange={(e) => setFromQty(e.target.value)}
+                  placeholder={direction === "pack_to_loose" ? "e.g. 2" : "e.g. 400"}
                 />
               </div>
 
@@ -320,18 +292,43 @@ export default function NewConversionPage() {
         </Card>
 
         {/* Live Preview Panel */}
-        {preview && (
+        {isPreviewLoading && (
+          <Card className="border-[#E3E8F0] dark:border-slate-800">
+            <CardContent className="flex items-center gap-2 py-4 text-sm text-slate-500">
+              <Loader2 className="h-4 w-4 animate-spin text-[var(--brand-primary)]" />
+              Calculating preview...
+            </CardContent>
+          </Card>
+        )}
+
+        {!isPreviewLoading && previewError && !preview && (
+          <Card className="border-red-200 bg-red-50/50 dark:border-red-900 dark:bg-red-950/20">
+            <CardHeader className="pb-2">
+              <CardTitle className="flex items-center gap-2 text-sm font-semibold text-[#C62828]">
+                <AlertCircle className="h-4 w-4" />
+                Conversion Blocked
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <p className="text-sm font-medium text-[#C62828] whitespace-pre-wrap">
+                {previewError}
+              </p>
+            </CardContent>
+          </Card>
+        )}
+
+        {!isPreviewLoading && preview && (
           <Card
             className={cn(
               "border",
-              preview.valid
+              preview.valid && preview.stock?.sufficient !== false
                 ? "border-emerald-200 bg-emerald-50/40 dark:border-emerald-900 dark:bg-emerald-950/20"
                 : "border-red-200 bg-red-50/50 dark:border-red-900 dark:bg-red-950/20"
             )}
           >
             <CardHeader className="pb-2">
               <CardTitle className="flex items-center gap-2 text-sm font-semibold">
-                {preview.valid ? (
+                {preview.valid && preview.stock?.sufficient !== false ? (
                   <>
                     <CheckCircle2 className="h-4 w-4 text-[#2E7D32]" />
                     <span className="text-[#2E7D32]">Conversion Preview</span>
@@ -345,51 +342,71 @@ export default function NewConversionPage() {
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-3 text-sm">
-              {preview.summaryText && (
-                <div className="flex items-center gap-2 rounded-md bg-white dark:bg-slate-900 px-3.5 py-2.5 font-semibold text-[#0D3C75] dark:text-slate-100 border border-[#E3E8F0] dark:border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-white dark:bg-slate-900 px-3.5 py-2.5 font-semibold text-[#0D3C75] dark:text-slate-100 border border-[#E3E8F0] dark:border-slate-800">
+                <div className="flex items-center gap-2">
                   <RefreshCw className="h-4 w-4 text-[var(--brand-primary)] shrink-0" />
-                  <span>{preview.summaryText}</span>
+                  <span>
+                    {preview.summaryText ||
+                      `${preview.fromQty} ${preview.fromItem?.uom || fromItem?.uom || ""} → ${preview.toQty} ${preview.toItem?.uom || toItem?.uom || ""}`}
+                  </span>
                 </div>
+                {preview.factorUsed && (
+                  <span className="text-xs font-medium text-slate-500 tabular-nums">
+                    Factor: {preview.factorUsed}
+                  </span>
+                )}
+              </div>
+
+              {(preview.error || previewError) && (
+                <p className="font-medium text-[#C62828] whitespace-pre-wrap">
+                  {preview.error || previewError}
+                </p>
               )}
 
-              {preview.error && (
-                <p className="font-medium text-[#C62828]">{preview.error}</p>
-              )}
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div className="rounded-md bg-white dark:bg-slate-900 p-3 border border-[#E3E8F0] dark:border-slate-800">
                   <p className="text-xs font-medium text-slate-500">
-                    {selectedFromItem?.name || "Source Item"}
+                    Output Quantity (toQty)
                   </p>
-                  <div className="mt-1 flex items-center justify-between tabular-nums">
-                    <span className="text-xs text-slate-500">
-                      Before: {preview.fromStockBefore} {selectedFromItem?.uom}
-                    </span>
-                    <span
-                      className={cn(
-                        "font-bold",
-                        preview.fromStockAfter < 0
-                          ? "text-[#C62828]"
-                          : "text-[#1A2233] dark:text-slate-100"
-                      )}
-                    >
-                      After: {preview.fromStockAfter} {selectedFromItem?.uom}
-                    </span>
-                  </div>
+                  <p className="mt-1 font-bold text-[#2E7D32] tabular-nums">
+                    {preview.toQty} {preview.toItem?.uom || toItem?.uom || ""}
+                  </p>
                 </div>
 
                 <div className="rounded-md bg-white dark:bg-slate-900 p-3 border border-[#E3E8F0] dark:border-slate-800">
                   <p className="text-xs font-medium text-slate-500">
-                    {selectedToItem?.name || "Target Item"}
+                    Factor Used
                   </p>
-                  <div className="mt-1 flex items-center justify-between tabular-nums">
-                    <span className="text-xs text-slate-500">
-                      Before: {preview.toStockBefore} {selectedToItem?.uom}
-                    </span>
-                    <span className="font-bold text-[#2E7D32]">
-                      After: {preview.toStockAfter} {selectedToItem?.uom}
-                    </span>
-                  </div>
+                  <p className="mt-1 font-bold text-[#1A2233] dark:text-slate-100 tabular-nums">
+                    {preview.factorUsed ?? "—"}
+                  </p>
+                </div>
+
+                <div className="rounded-md bg-white dark:bg-slate-900 p-3 border border-[#E3E8F0] dark:border-slate-800">
+                  <p className="text-xs font-medium text-slate-500">
+                    Source Stock Check
+                  </p>
+                  {preview.stock ? (
+                    <div className="mt-1 flex items-center justify-between gap-2 text-xs tabular-nums">
+                      <span className="text-slate-600 dark:text-slate-300">
+                        Avail: {preview.stock.available} / Req: {preview.stock.required}
+                      </span>
+                      <span
+                        className={cn(
+                          "font-bold",
+                          preview.stock.sufficient
+                            ? "text-[#2E7D32]"
+                            : "text-[#C62828]"
+                        )}
+                      >
+                        {preview.stock.sufficient ? "Sufficient" : "Insufficient"}
+                      </span>
+                    </div>
+                  ) : (
+                    <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                      Before: {preview.fromStockBefore} → After: {preview.fromStockAfter}
+                    </p>
+                  )}
                 </div>
               </div>
             </CardContent>
@@ -402,10 +419,10 @@ export default function NewConversionPage() {
           </Button>
           <Button
             type="submit"
-            disabled={!preview?.valid || createConversion.isPending}
+            disabled={!canSubmit}
             className="bg-[var(--brand-primary)] text-white hover:bg-[var(--brand-primary-dark)]"
           >
-            {createConversion.isPending ? "Converting..." : "Confirm Conversion"}
+            {createConversion.isPending ? "Converting..." : "Create Conversion"}
           </Button>
         </div>
       </form>

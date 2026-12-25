@@ -14,29 +14,41 @@ import { StatusBadge } from "@/components/common/StatusBadge";
 import { Button } from "@/components/ui/button";
 import {
   useCancelProduction,
-  useItems,
   useLocations,
-  useProductions,
+  useProduction,
 } from "@/hooks/api/useInventory";
 import { usePageTitle } from "@/hooks/usePageTitle";
 
 export default function ViewProductionPage() {
   const params = useParams<{ id: string }>();
-  const { data: productions = [] } = useProductions();
-  const { data: items = [] } = useItems();
+
+  const { data: production, isLoading, isError } = useProduction(params.id);
+
   const { data: locations = [] } = useLocations();
+
   const cancelProduction = useCancelProduction();
 
   const [confirmCancel, setConfirmCancel] = useState(false);
 
-  const production = productions.find((p) => p.id === params.id);
-
   usePageTitle(production ? `Job Card ${production.jcNo}` : "Production");
 
-  if (!production) {
+  if (isLoading) {
+    return (
+      <div className="flex h-64 flex-col items-center justify-center p-6">
+        <div className="h-8 w-8 animate-spin rounded-full border-4 border-[var(--brand-primary)] border-t-transparent" />
+        <p className="mt-3 text-sm text-slate-500">Loading job card...</p>
+      </div>
+    );
+  }
+
+  if (isError || !production) {
     return (
       <div className="p-6 text-center space-y-3">
-        <p className="text-sm text-slate-600">Production job card not found.</p>
+        <p className="text-sm text-slate-600">
+          {isError
+            ? "Unable to load production job card."
+            : "Production job card not found."}
+        </p>
         <Button asChild variant="outline">
           <Link href="/production">Back to Production</Link>
         </Button>
@@ -45,13 +57,26 @@ export default function ViewProductionPage() {
   }
 
   const location = locations.find((l) => l.id === production.locationId);
-  const outputItem = items.find((i) => i.id === production.outputItemId);
+
+  const locationLabel = production.locationName
+    ? production.locationCode
+      ? `${production.locationCode} — ${production.locationName}`
+      : production.locationName
+    : location
+      ? `${location.code} — ${location.name}`
+      : production.locationCode || "—";
+
+  const outputLabel = production.outputItemCode
+    ? production.outputItemName
+      ? `${production.outputItemCode} — ${production.outputItemName}`
+      : production.outputItemCode
+    : production.outputItemName || "—";
 
   return (
     <div className="space-y-5 p-4 md:p-6">
       <PageHeader
         title={`Job Card ${production.jcNo}`}
-        description={`${outputItem?.name || "Output"} • ${production.outputQty} ${outputItem?.uom || ""}`}
+        description={`${production.outputItemName || "Output"} • ${production.outputQtyStr ?? production.outputQty} ${production.outputUom || ""}`}
         backHref="/production"
         actions={
           <>
@@ -77,19 +102,11 @@ export default function ViewProductionPage() {
         documentNo={production.jcNo}
         date={production.date}
         meta={[
-          {
-            label: "Warehouse",
-            value: location ? `${location.code} — ${location.name}` : "—",
-          },
-          {
-            label: "Output Item",
-            value: outputItem
-              ? `${outputItem.code} — ${outputItem.name}`
-              : "—",
-          },
+          { label: "Warehouse", value: locationLabel },
+          { label: "Output Item", value: outputLabel },
           {
             label: "Output Quantity",
-            value: `${production.outputQty.toLocaleString()} ${outputItem?.uom || ""}`,
+            value: `${production.outputQtyStr ?? production.outputQty} ${production.outputUom || ""}`,
           },
           { label: "Status", value: production.status.toUpperCase() },
         ]}
@@ -108,26 +125,26 @@ export default function ViewProductionPage() {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200">
-            {production.inputs.map((line, idx) => {
-              const item = items.find((i) => i.id === line.itemId);
-
-              return (
-                <tr key={idx}>
-                  <td className="px-3 py-2 text-xs text-slate-500 tabular-nums">
-                    {idx + 1}
-                  </td>
-                  <td className="px-3 py-2 font-mono text-xs">{item?.code || "—"}</td>
-                  <td className="px-3 py-2 font-medium">{item?.name || "—"}</td>
-                  <td className="px-3 py-2">{item?.uom || "—"}</td>
-                  <td className="px-3 py-2 text-right tabular-nums">
-                    {line.qtyPerUnit}
-                  </td>
-                  <td className="px-3 py-2 text-right font-semibold tabular-nums">
-                    {line.totalQty.toLocaleString()}
-                  </td>
-                </tr>
-              );
-            })}
+            {production.inputs.map((line, idx) => (
+              <tr key={line.id ?? idx}>
+                <td className="px-3 py-2 text-xs text-slate-500 tabular-nums">
+                  {idx + 1}
+                </td>
+                <td className="px-3 py-2 font-mono text-xs">
+                  {line.itemCode || "—"}
+                </td>
+                <td className="px-3 py-2 font-medium">
+                  {line.itemName || "—"}
+                </td>
+                <td className="px-3 py-2">{line.uom || "—"}</td>
+                <td className="px-3 py-2 text-right tabular-nums">
+                  {line.qtyPerUnitStr ?? line.qtyPerUnit}
+                </td>
+                <td className="px-3 py-2 text-right font-semibold tabular-nums">
+                  {line.totalQtyStr ?? line.totalQty}
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </PrintableDocument>

@@ -29,11 +29,11 @@ export const API_ENDPOINTS = {
     BASE: "/items",
     BY_ID: (id: string) => `/items/${id}`,
     TOGGLE: (id: string) => `/items/${id}/status`,
-    MOVEMENTS: (id: string) => `/stock/movements?itemId=${id}`,
+    MOVEMENTS: (id: string) => `/stock-movements?itemId=${id}`,
   },
   stock: {
     BASE: "/stock",
-    MOVEMENTS: "/stock/movements",
+    MOVEMENTS: "/stock-movements",
   },
   suppliers: {
     BASE: "/suppliers",
@@ -56,19 +56,23 @@ export const API_ENDPOINTS = {
     CANCEL: (id: string) => `/sales/${id}/cancel`,
   },
   transfers: {
-    BASE: "/api/v1/transfers",
-    BY_ID: (id: string) => `/api/v1/transfers/${id}`,
-    CANCEL: (id: string) => `/api/v1/transfers/${id}/cancel`,
+    BASE: "/transfers",
+    BY_ID: (id: string) => `/transfers/${id}`,
+    CANCEL: (id: string) => `/transfers/${id}/cancel`,
   },
   conversions: {
-    BASE: "/api/v1/conversions",
-    PREVIEW: "/api/v1/conversions/preview",
-    BY_ID: (id: string) => `/api/v1/conversions/${id}`,
-    CANCEL: (id: string) => `/api/v1/conversions/${id}/cancel`,
+    BASE: "/conversions",
+    PREVIEW: "/conversions/preview",
+    BY_ID: (id: string) => `/conversions/${id}`,
+    CANCEL: (id: string) => `/conversions/${id}/cancel`,
   },
   productions: {
-    BASE: "/api/v1/productions",
-    BY_ID: (id: string) => `/api/v1/productions/${id}`,
-    CANCEL: (id: string) => `/api/v1/productions/${id}/cancel`,
+    BASE: "/productions",
+    PREVIEW: "/productions/preview",
+    BY_ID: (id: string) => `/productions/${id}`,
+    CANCEL: (id: string) => `/productions/${id}/cancel`,
+  },
+  dashboard: {
+    SUMMARY: "/dashboard/summary",
   },
 } as const;

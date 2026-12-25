@@ -1042,6 +1042,8 @@ export const useInventoryStore = create<InventoryStoreState>()(
         const state = get();
         const id = makeId("cnv");
         const conversionNo = `CNV-${new Date().getFullYear()}-${String(state.conversions.length + 1).padStart(3, "0")}`;
+        const fromQtyNum = Number(preview.fromQty);
+        const toQtyNum = Number(preview.toQty);
 
         const created: Conversion = {
           id,
@@ -1051,8 +1053,8 @@ export const useInventoryStore = create<InventoryStoreState>()(
           direction: data.direction,
           fromItemId: data.fromItemId,
           toItemId: data.toItemId,
-          fromQty: preview.fromQty,
-          toQty: preview.toQty,
+          fromQty: fromQtyNum,
+          toQty: toQtyNum,
           note: data.note,
           status: "active",
           createdAt: new Date().toISOString(),
@@ -1063,13 +1065,13 @@ export const useInventoryStore = create<InventoryStoreState>()(
             s.stock,
             data.fromItemId,
             data.locationId,
-            -preview.fromQty
+            -fromQtyNum
           );
           const inRes = adjustStock(
             outRes.nextBalances,
             data.toItemId,
             data.locationId,
-            preview.toQty
+            toQtyNum
           );
 
           const outMov: StockMovement = {
@@ -1080,7 +1082,7 @@ export const useInventoryStore = create<InventoryStoreState>()(
             referenceId: id,
             itemId: data.fromItemId,
             locationId: data.locationId,
-            qtyChange: -preview.fromQty,
+            qtyChange: -fromQtyNum,
             balanceAfter: outRes.balanceAfter,
             note: preview.summaryText,
             createdAt: new Date().toISOString(),
@@ -1094,7 +1096,7 @@ export const useInventoryStore = create<InventoryStoreState>()(
             referenceId: id,
             itemId: data.toItemId,
             locationId: data.locationId,
-            qtyChange: preview.toQty,
+            qtyChange: toQtyNum,
             balanceAfter: inRes.balanceAfter,
             note: preview.summaryText,
             createdAt: new Date().toISOString(),

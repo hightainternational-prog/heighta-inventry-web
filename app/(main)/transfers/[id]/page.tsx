@@ -14,29 +14,39 @@ import { StatusBadge } from "@/components/common/StatusBadge";
 import { Button } from "@/components/ui/button";
 import {
   useCancelTransfer,
-  useItems,
   useLocations,
-  useTransfers,
+  useTransfer,
 } from "@/hooks/api/useInventory";
 import { usePageTitle } from "@/hooks/usePageTitle";
 
 export default function ViewTransferPage() {
   const params = useParams<{ id: string }>();
-  const { data: transfers = [] } = useTransfers();
+
+  const { data: transfer, isLoading, isError } = useTransfer(params.id);
+
   const { data: locations = [] } = useLocations();
-  const { data: items = [] } = useItems();
+
   const cancelTransfer = useCancelTransfer();
 
   const [confirmCancel, setConfirmCancel] = useState(false);
 
-  const transfer = transfers.find((t) => t.id === params.id);
-
   usePageTitle(transfer ? `Transfer ${transfer.transferNo}` : "Transfer");
 
-  if (!transfer) {
+  if (isLoading) {
+    return (
+      <div className="flex h-64 flex-col items-center justify-center p-6">
+        <div className="h-8 w-8 animate-spin rounded-full border-4 border-[var(--brand-primary)] border-t-transparent" />
+        <p className="mt-3 text-sm text-slate-500">Loading transfer...</p>
+      </div>
+    );
+  }
+
+  if (isError || !transfer) {
     return (
       <div className="p-6 text-center space-y-3">
-        <p className="text-sm text-slate-600">Transfer record not found.</p>
+        <p className="text-sm text-slate-600">
+          {isError ? "Unable to load transfer record." : "Transfer record not found."}
+        </p>
         <Button asChild variant="outline">
           <Link href="/transfers">Back to Transfers</Link>
         </Button>
@@ -47,11 +57,27 @@ export default function ViewTransferPage() {
   const fromLoc = locations.find((l) => l.id === transfer.fromLocationId);
   const toLoc = locations.find((l) => l.id === transfer.toLocationId);
 
+  const fromLabel = transfer.fromLocationName
+    ? transfer.fromLocationCode
+      ? `${transfer.fromLocationCode} — ${transfer.fromLocationName}`
+      : transfer.fromLocationName
+    : fromLoc
+      ? `${fromLoc.code} — ${fromLoc.name}`
+      : "—";
+
+  const toLabel = transfer.toLocationName
+    ? transfer.toLocationCode
+      ? `${transfer.toLocationCode} — ${transfer.toLocationName}`
+      : transfer.toLocationName
+    : toLoc
+      ? `${toLoc.code} — ${toLoc.name}`
+      : "—";
+
   return (
     <div className="space-y-5 p-4 md:p-6">
       <PageHeader
         title={`Transfer ${transfer.transferNo}`}
-        description={`${fromLoc?.code || "—"} → ${toLoc?.code || "—"} • ${transfer.date}`}
+        description={`${transfer.fromLocationCode || fromLoc?.code || "—"} → ${transfer.toLocationCode || toLoc?.code || "—"} • ${transfer.date}`}
         backHref="/transfers"
         actions={
           <>
@@ -77,14 +103,8 @@ export default function ViewTransferPage() {
         documentNo={transfer.transferNo}
         date={transfer.date}
         meta={[
-          {
-            label: "From Warehouse",
-            value: fromLoc ? `${fromLoc.code} — ${fromLoc.name}` : "—",
-          },
-          {
-            label: "To Warehouse",
-            value: toLoc ? `${toLoc.code} — ${toLoc.name}` : "—",
-          },
+          { label: "From Warehouse", value: fromLabel },
+          { label: "To Warehouse", value: toLabel },
           { label: "Status", value: transfer.status.toUpperCase() },
         ]}
         note={transfer.note}
@@ -101,23 +121,23 @@ export default function ViewTransferPage() {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200">
-            {transfer.items.map((line, idx) => {
-              const item = items.find((i) => i.id === line.itemId);
-
-              return (
-                <tr key={idx}>
-                  <td className="px-3 py-2 text-xs text-slate-500 tabular-nums">
-                    {idx + 1}
-                  </td>
-                  <td className="px-3 py-2 font-mono text-xs">{item?.code || "—"}</td>
-                  <td className="px-3 py-2 font-medium">{item?.name || "—"}</td>
-                  <td className="px-3 py-2">{item?.uom || "—"}</td>
-                  <td className="px-3 py-2 text-right font-semibold tabular-nums">
-                    {line.qty.toLocaleString()}
-                  </td>
-                </tr>
-              );
-            })}
+            {transfer.items.map((line, idx) => (
+              <tr key={line.id ?? idx}>
+                <td className="px-3 py-2 text-xs text-slate-500 tabular-nums">
+                  {idx + 1}
+                </td>
+                <td className="px-3 py-2 font-mono text-xs">
+                  {line.itemCode || "—"}
+                </td>
+                <td className="px-3 py-2 font-medium">
+                  {line.itemName || "—"}
+                </td>
+                <td className="px-3 py-2">{line.uom || "—"}</td>
+                <td className="px-3 py-2 text-right font-semibold tabular-nums">
+                  {line.qty.toLocaleString()}
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </PrintableDocument>

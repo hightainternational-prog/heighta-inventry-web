@@ -14,31 +14,43 @@ import { StatusBadge } from "@/components/common/StatusBadge";
 import { Button } from "@/components/ui/button";
 import {
   useCancelConversion,
-  useConversions,
-  useItems,
+  useConversion,
   useLocations,
 } from "@/hooks/api/useInventory";
 import { usePageTitle } from "@/hooks/usePageTitle";
 
 export default function ViewConversionPage() {
   const params = useParams<{ id: string }>();
-  const { data: conversions = [] } = useConversions();
-  const { data: items = [] } = useItems();
+
+  const { data: conversion, isLoading, isError } = useConversion(params.id);
+
   const { data: locations = [] } = useLocations();
+
   const cancelConversion = useCancelConversion();
 
   const [confirmCancel, setConfirmCancel] = useState(false);
-
-  const conversion = conversions.find((c) => c.id === params.id);
 
   usePageTitle(
     conversion ? `Conversion ${conversion.conversionNo}` : "Conversion"
   );
 
-  if (!conversion) {
+  if (isLoading) {
+    return (
+      <div className="flex h-64 flex-col items-center justify-center p-6">
+        <div className="h-8 w-8 animate-spin rounded-full border-4 border-[var(--brand-primary)] border-t-transparent" />
+        <p className="mt-3 text-sm text-slate-500">Loading conversion...</p>
+      </div>
+    );
+  }
+
+  if (isError || !conversion) {
     return (
       <div className="p-6 text-center space-y-3">
-        <p className="text-sm text-slate-600">Conversion record not found.</p>
+        <p className="text-sm text-slate-600">
+          {isError
+            ? "Unable to load conversion record."
+            : "Conversion record not found."}
+        </p>
         <Button asChild variant="outline">
           <Link href="/convert">Back to Convert</Link>
         </Button>
@@ -47,14 +59,20 @@ export default function ViewConversionPage() {
   }
 
   const location = locations.find((l) => l.id === conversion.locationId);
-  const fromItem = items.find((i) => i.id === conversion.fromItemId);
-  const toItem = items.find((i) => i.id === conversion.toItemId);
+
+  const locationLabel = conversion.locationName
+    ? conversion.locationCode
+      ? `${conversion.locationCode} — ${conversion.locationName}`
+      : conversion.locationName
+    : location
+      ? `${location.code} — ${location.name}`
+      : conversion.locationCode || "—";
 
   return (
     <div className="space-y-5 p-4 md:p-6">
       <PageHeader
         title={`Conversion ${conversion.conversionNo}`}
-        description={`${location?.code || "—"} • ${conversion.date}`}
+        description={`${conversion.locationCode || location?.code || "—"} • ${conversion.date}`}
         backHref="/convert"
         actions={
           <>
@@ -80,16 +98,17 @@ export default function ViewConversionPage() {
         documentNo={conversion.conversionNo}
         date={conversion.date}
         meta={[
-          {
-            label: "Warehouse",
-            value: location ? `${location.code} — ${location.name}` : "—",
-          },
+          { label: "Warehouse", value: locationLabel },
           {
             label: "Direction",
             value:
               conversion.direction === "pack_to_loose"
                 ? "Pack -> Loose"
                 : "Loose -> Pack",
+          },
+          {
+            label: "Factor Used",
+            value: conversion.factorUsed ?? "—",
           },
           { label: "Status", value: conversion.status.toUpperCase() },
         ]}
@@ -111,22 +130,30 @@ export default function ViewConversionPage() {
               <td className="px-3 py-2 font-semibold text-[#C62828]">
                 OUT (Source)
               </td>
-              <td className="px-3 py-2 font-mono text-xs">{fromItem?.code || "—"}</td>
-              <td className="px-3 py-2 font-medium">{fromItem?.name || "—"}</td>
-              <td className="px-3 py-2">{fromItem?.uom || "—"}</td>
+              <td className="px-3 py-2 font-mono text-xs">
+                {conversion.fromItemCode || "—"}
+              </td>
+              <td className="px-3 py-2 font-medium">
+                {conversion.fromItemName || "—"}
+              </td>
+              <td className="px-3 py-2">{conversion.fromUom || "—"}</td>
               <td className="px-3 py-2 text-right font-semibold tabular-nums">
-                -{conversion.fromQty.toLocaleString()}
+                -{conversion.fromQtyStr ?? conversion.fromQty}
               </td>
             </tr>
             <tr>
               <td className="px-3 py-2 font-semibold text-[#2E7D32]">
                 IN (Target)
               </td>
-              <td className="px-3 py-2 font-mono text-xs">{toItem?.code || "—"}</td>
-              <td className="px-3 py-2 font-medium">{toItem?.name || "—"}</td>
-              <td className="px-3 py-2">{toItem?.uom || "—"}</td>
+              <td className="px-3 py-2 font-mono text-xs">
+                {conversion.toItemCode || "—"}
+              </td>
+              <td className="px-3 py-2 font-medium">
+                {conversion.toItemName || "—"}
+              </td>
+              <td className="px-3 py-2">{conversion.toUom || "—"}</td>
               <td className="px-3 py-2 text-right font-semibold tabular-nums">
-                +{conversion.toQty.toLocaleString()}
+                +{conversion.toQtyStr ?? conversion.toQty}
               </td>
             </tr>
           </tbody>

@@ -1,4 +1,10 @@
-import type { DocStatus, PageQuery, Uom } from "@/types/common";
+import type {
+  ConversionDirection as ApiConversionDirection,
+  DocStatus,
+  MovementType,
+  PageQuery,
+  Uom,
+} from "@/types/common";
 
 // =============================================
 // Heighta Chemical Inventory Domain Types
@@ -89,22 +95,83 @@ export interface Customer {
 
 export interface StockBalance {
   itemId: string;
+  itemCode?: string;
+  itemName?: string;
+  uom?: string;
+  chemicalId?: string;
   locationId: string;
+  locationCode?: string;
+  locationName?: string;
   qty: number;
+  qtyStr?: string;
+  updatedAt?: string;
+}
+
+export interface StockPageQuery extends PageQuery {
+  itemId?: string;
+  locationId?: string;
 }
 
 export interface StockMovement {
   id: string;
   date: string;
-  type: "PURCHASE" | "SALE" | "TRANSFER_IN" | "TRANSFER_OUT" | "CONVERT_IN" | "CONVERT_OUT" | "PRODUCTION_IN" | "PRODUCTION_OUT" | "CANCEL";
+  type: MovementType | "CANCEL";
   referenceNo: string;
   referenceId: string;
+  refType?: string;
+  refId?: string;
+  userId?: string;
   itemId: string;
+  itemCode?: string;
+  itemName?: string;
+  uom?: string;
   locationId: string;
+  locationCode?: string;
   qtyChange: number; // positive or negative
+  qtyChangeStr?: string;
   balanceAfter: number;
+  balanceAfterStr?: string;
   note?: string;
   createdAt: string;
+}
+
+export interface MovementsPageQuery extends PageQuery {
+  itemId?: string;
+  locationId?: string;
+  type?: MovementType;
+}
+
+export interface DashboardSummary {
+  totals: {
+    activeItems: number;
+    activeLocations: number;
+    activeSuppliers: number;
+    activeCustomers: number;
+  };
+  stockByLocation: Array<{
+    locationId: string;
+    code: string;
+    name: string;
+    itemsInStock: number;
+  }>;
+  documentsLast30Days: {
+    purchases: number;
+    sales: number;
+    transfers: number;
+    conversions: number;
+    productions: number;
+  };
+  recentMovements: Array<{
+    id: string;
+    itemCode: string;
+    itemName: string;
+    locationCode: string;
+    qtyChange: string;
+    balanceAfter: string;
+    type: string;
+    date: string;
+    createdAt: string;
+  }>;
 }
 
 export interface TransactionLineItem {
@@ -174,29 +241,61 @@ export interface Transfer {
   transferNo: string;
   date: string;
   fromLocationId: string;
+  fromLocationCode?: string;
   fromLocationName?: string;
   toLocationId: string;
+  toLocationCode?: string;
   toLocationName?: string;
   items: TransactionLineItem[];
+  lines?: TransactionLineItem[];
+  lineCount?: number;
   note?: string;
   status: DocumentStatus;
   createdAt: string;
+  updatedAt?: string;
+}
+
+export interface TransfersPageQuery extends PageQuery {
+  fromLocationId?: string;
+  toLocationId?: string;
+  status?: DocStatus;
 }
 
 export interface ConversionPreviewRequest {
   locationId: string;
+  date?: string;
   direction: ConversionDirection;
   fromItemId: string;
   toItemId: string;
   qty: number;
+  fromQty?: string;
+  note?: string;
+}
+
+export interface ConversionPreviewItemSummary {
+  id: string;
+  itemCode: string;
+  itemName: string;
+  uom: string;
+}
+
+export interface ConversionPreviewStock {
+  available: string;
+  required: string;
+  sufficient: boolean;
 }
 
 export interface ConversionPreviewResponse {
   valid: boolean;
   error?: string;
   summaryText: string;
-  fromQty: number;
-  toQty: number;
+  direction?: ApiConversionDirection | ConversionDirection;
+  fromItem?: ConversionPreviewItemSummary;
+  toItem?: ConversionPreviewItemSummary;
+  fromQty: number | string;
+  toQty: number | string;
+  factorUsed?: string;
+  stock?: ConversionPreviewStock;
   fromStockBefore: number;
   fromStockAfter: number;
   toStockBefore: number;
@@ -208,19 +307,32 @@ export interface Conversion {
   conversionNo: string;
   date: string;
   locationId: string;
+  locationCode?: string;
   locationName?: string;
   direction: ConversionDirection;
   fromItemId: string;
+  fromItemCode?: string;
   fromItemName?: string;
   fromUom?: string;
   toItemId: string;
+  toItemCode?: string;
   toItemName?: string;
   toUom?: string;
   fromQty: number;
   toQty: number;
+  fromQtyStr?: string;
+  toQtyStr?: string;
+  factorUsed?: string;
   note?: string;
   status: DocumentStatus;
   createdAt: string;
+  updatedAt?: string;
+}
+
+export interface ConversionsPageQuery extends PageQuery {
+  locationId?: string;
+  direction?: ApiConversionDirection;
+  status?: DocStatus;
 }
 
 export interface ProductionInputLine {
@@ -231,6 +343,42 @@ export interface ProductionInputLine {
   uom?: string;
   qtyPerUnit: number;
   totalQty: number;
+  qtyPerUnitStr?: string;
+  totalQtyStr?: string;
+}
+
+export interface ProductionPreviewRequest {
+  jcNo: string;
+  locationId: string;
+  date: string;
+  outputItemId: string;
+  outputQty: string;
+  note?: string;
+  lines: Array<{ itemId: string; qtyPerUnit: string }>;
+}
+
+export interface ProductionPreviewLine {
+  itemId: string;
+  itemCode: string;
+  itemName: string;
+  uom: string;
+  qtyPerUnit: string;
+  totalQty: string;
+  available: string;
+  sufficient: boolean;
+  shortBy: string;
+}
+
+export interface ProductionPreviewResponse {
+  output: {
+    itemId: string;
+    itemCode: string;
+    itemName: string;
+    uom: string;
+    qty: string;
+  };
+  lines: ProductionPreviewLine[];
+  canProduce: boolean;
 }
 
 export interface Production {
@@ -238,13 +386,24 @@ export interface Production {
   jcNo: string;
   date: string;
   locationId: string;
+  locationCode?: string;
   locationName?: string;
   outputItemId: string;
+  outputItemCode?: string;
   outputItemName?: string;
   outputUom?: string;
   outputQty: number;
+  outputQtyStr?: string;
   inputs: ProductionInputLine[];
+  lines?: ProductionInputLine[];
   note?: string;
   status: DocumentStatus;
   createdAt: string;
+  updatedAt?: string;
+}
+
+export interface ProductionsPageQuery extends PageQuery {
+  locationId?: string;
+  outputItemId?: string;
+  status?: DocStatus;
 }

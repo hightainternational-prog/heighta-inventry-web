@@ -1,36 +1,48 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
-import { AlertTriangle, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
-import { toast } from "sonner";
+import {
+  AlertCircle,
+  CheckCircle2,
+  Loader2,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
+} from "lucide-react";
 
 import { PageHeader } from "@/components/common/PageHeader";
 import { SearchableCombobox } from "@/components/common/SearchableCombobox";
+import { ItemSelect } from "@/components/items/ItemSelect";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
   useCreateProduction,
-  useItems,
   useLocations,
+  usePreviewProduction,
 } from "@/hooks/api/useInventory";
 import { usePageTitle } from "@/hooks/usePageTitle";
-import { useBomDraftStore } from "@/store/bomDraftStore";
-import { useInventoryStore } from "@/store/inventoryStore";
 import { cn } from "@/lib/utils";
+import { useBomDraftStore } from "@/store/bomDraftStore";
+import type { ProductionPreviewResponse } from "@/types/inventory";
 
 export default function NewProductionPage() {
   usePageTitle("New Production (BOM)");
 
   const router = useRouter();
-  const { data: locations = [] } = useLocations();
-  const { data: items = [] } = useItems();
-  const stock = useInventoryStore((s) => s.stock);
+
+  const { data: locations = [], isLoading: isLoadingLocations } = useLocations({
+    isActive: true,
+  });
+
+  const previewMutation = usePreviewProduction();
+
   const createProduction = useCreateProduction();
 
   // Persistent BOM draft so navigating to /convert and back preserves every field
@@ -46,70 +58,100 @@ export default function NewProductionPage() {
     resetDraft,
   } = useBomDraftStore();
 
-  const activeItems = useMemo(
-    () => items.filter((i) => i.status === "active"),
-    [items]
-  );
+  const [preview, setPreview] = useState<ProductionPreviewResponse | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [isPreviewLoading, setIsPreviewLoading] = useState(false);
 
-  // Inputs must be loose items only
-  const looseItemOptions = useMemo(
+  const validLines = useMemo(
     () =>
-      activeItems
-        .filter((i) => i.isLoose && i.id !== outputItemId)
-        .map((i) => ({
-          value: i.id,
-          label: `${i.code} — ${i.name}`,
-          sublabel: `UOM: ${i.uom}`,
+      inputs
+        .filter((r) => r.itemId && Number(r.qtyPerUnit) > 0)
+        .map((r) => ({
+          itemId: r.itemId,
+          qtyPerUnit: String(r.qtyPerUnit),
         })),
-    [activeItems, outputItemId]
+    [inputs]
   );
 
-  const outputItemOptions = useMemo(
-    () =>
-      activeItems.map((i) => ({
-        value: i.id,
-        label: `${i.code} — ${i.name}`,
-        sublabel: `UOM: ${i.uom}`,
-      })),
-    [activeItems]
+  const hasDuplicateInputs = useMemo(() => {
+    const ids = validLines.map((l) => l.itemId);
+
+    return new Set(ids).size !== ids.length;
+  }, [validLines]);
+
+  const outputInInputs = useMemo(
+    () => Boolean(outputItemId) && validLines.some((l) => l.itemId === outputItemId),
+    [outputItemId, validLines]
   );
 
-  const getAvailable = (itemId: string) => {
-    if (!locationId || !itemId) return 0;
+  const formReadyForPreview =
+    Boolean(jcNo.trim()) &&
+    Boolean(locationId) &&
+    Boolean(date) &&
+    Boolean(outputItemId) &&
+    Number(outputQty) > 0 &&
+    validLines.length > 0 &&
+    !hasDuplicateInputs &&
+    !outputInInputs;
 
-    return (
-      stock.find((b) => b.itemId === itemId && b.locationId === locationId)
-        ?.qty ?? 0
-    );
-  };
+  useEffect(() => {
+    if (!formReadyForPreview) {
+      setPreview(null);
+      setPreviewError(
+        hasDuplicateInputs
+          ? "Duplicate input items are not allowed."
+          : outputInInputs
+            ? "Output item cannot also be an input material."
+            : null
+      );
+      setIsPreviewLoading(false);
 
-  const evaluatedRows = useMemo(
-    () =>
-      inputs.map((row) => {
-        const item = activeItems.find((i) => i.id === row.itemId);
+      return;
+    }
 
-        const totalQty = Number(
-          (Number(row.qtyPerUnit || 0) * Number(outputQty || 0)).toFixed(3)
-        );
+    let cancelled = false;
 
-        const available = getAvailable(row.itemId);
+    setIsPreviewLoading(true);
+    setPreviewError(null);
 
-        const insufficient =
-          Boolean(row.itemId) && Boolean(locationId) && totalQty > available;
+    const timer = setTimeout(() => {
+      previewMutation
+        .mutateAsync({
+          jcNo: jcNo.trim(),
+          locationId,
+          date,
+          outputItemId,
+          outputQty: String(outputQty),
+          note: note.trim() || undefined,
+          lines: validLines,
+        })
+        .then((res) => {
+          if (cancelled) return;
 
-        return {
-          ...row,
-          item,
-          totalQty,
-          available,
-          insufficient,
-        };
-      }),
+          setPreview(res);
+          setPreviewError(null);
+        })
+        .catch((err: any) => {
+          if (cancelled) return;
+
+          setPreview(null);
+          setPreviewError(
+            err?.message ||
+              err?.response?.data?.message ||
+              "Preview failed."
+          );
+        })
+        .finally(() => {
+          if (!cancelled) setIsPreviewLoading(false);
+        });
+    }, 400);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [inputs, activeItems, outputQty, locationId, stock]
-  );
-
-  const hasInsufficientStock = evaluatedRows.some((r) => r.insufficient);
+  }, [jcNo, locationId, date, outputItemId, outputQty, note, validLines, formReadyForPreview]);
 
   const updateRow = (idx: number, patch: { itemId?: string; qtyPerUnit?: number }) => {
     setDraft({
@@ -126,43 +168,24 @@ export default function NewProductionPage() {
     setDraft({ inputs: inputs.filter((_, i) => i !== idx) });
   };
 
+  const canCreate =
+    Boolean(preview?.canProduce) &&
+    !isPreviewLoading &&
+    !previewError &&
+    !createProduction.isPending;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-
-    if (!jcNo.trim() || !locationId || !outputItemId || outputQty <= 0) {
-      toast.error("Fill in JC No, Warehouse, Making Item, and Output Qty.");
-
-      return;
-    }
-
-    const validInputs = evaluatedRows.filter(
-      (r) => r.itemId && r.qtyPerUnit > 0
-    );
-
-    if (validInputs.length === 0) {
-      toast.error("Add at least one loose input material.");
-
-      return;
-    }
-
-    if (hasInsufficientStock) {
-      toast.error("Not enough loose stock. Convert first.");
-
-      return;
-    }
+    if (!canCreate) return;
 
     const created = await createProduction.mutateAsync({
       date,
       jcNo: jcNo.trim(),
       locationId,
       outputItemId,
-      outputQty: Number(outputQty),
+      outputQty: String(outputQty),
       note: note.trim() || undefined,
-      inputs: validInputs.map((r) => ({
-        itemId: r.itemId,
-        qtyPerUnit: Number(r.qtyPerUnit),
-        totalQty: r.totalQty,
-      })),
+      lines: validLines,
     });
 
     resetDraft();
@@ -211,7 +234,7 @@ export default function NewProductionPage() {
               <Input
                 value={jcNo}
                 onChange={(e) => setDraft({ jcNo: e.target.value })}
-                placeholder="e.g. JC-2026-002"
+                placeholder="e.g. JC-0001"
                 required
               />
             </div>
@@ -219,23 +242,21 @@ export default function NewProductionPage() {
             <div className="space-y-1.5">
               <label className="text-sm font-medium">Warehouse *</label>
               <SearchableCombobox
-                options={locations
-                  .filter((l) => l.status === "active")
-                  .map((l) => ({
-                    value: l.id,
-                    label: `${l.code} — ${l.name}`,
-                    sublabel: l.address,
-                  }))}
+                options={locations.map((l) => ({
+                  value: l.id,
+                  label: `${l.code} — ${l.name}`,
+                  sublabel: l.address,
+                }))}
                 value={locationId}
                 onChange={(val) => setDraft({ locationId: val })}
                 placeholder="Select warehouse..."
+                isLoading={isLoadingLocations}
               />
             </div>
 
             <div className="space-y-1.5">
               <label className="text-sm font-medium">Making Item (Output) *</label>
-              <SearchableCombobox
-                options={outputItemOptions}
+              <ItemSelect
                 value={outputItemId}
                 onChange={(val) => setDraft({ outputItemId: val })}
                 placeholder="Select finished item..."
@@ -246,8 +267,8 @@ export default function NewProductionPage() {
               <label className="text-sm font-medium">Output Qty *</label>
               <Input
                 type="number"
-                min={0.01}
-                step="any"
+                min={0.001}
+                step="0.001"
                 value={outputQty === 0 ? "" : outputQty}
                 onChange={(e) =>
                   setDraft({
@@ -278,112 +299,78 @@ export default function NewProductionPage() {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            {hasInsufficientStock && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-950/30 p-3.5 text-sm text-[#C62828] dark:text-red-300">
-                <div className="flex items-center gap-2 font-medium">
-                  <AlertTriangle className="h-4 w-4 shrink-0" />
-                  <span>Not enough loose stock. Convert first.</span>
-                </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  asChild
-                  className="border-[#C62828] text-[#C62828] hover:bg-red-100"
-                >
-                  <Link href="/convert/new">
-                    <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-                    Go to Convert (Draft Kept)
-                  </Link>
-                </Button>
-              </div>
-            )}
-
             <div className="overflow-x-auto rounded-lg border border-[#E3E8F0] dark:border-slate-800">
               <table className="w-full border-collapse text-sm">
                 <thead className="bg-[#EBF3FC] dark:bg-slate-800 text-xs font-semibold uppercase text-[#0D3C75] dark:text-slate-200">
                   <tr>
                     <th className="px-3 py-2.5 text-left w-10">#</th>
-                    <th className="px-3 py-2.5 text-left min-w-[240px]">
+                    <th className="px-3 py-2.5 text-left min-w-[260px]">
                       Loose Input Item
                     </th>
-                    <th className="px-3 py-2.5 text-right w-36">
-                      Qty for 1 Unit
-                    </th>
                     <th className="px-3 py-2.5 text-right w-40">
-                      Total = Qty × Output
+                      Qty Per Unit
                     </th>
-                    <th className="px-3 py-2.5 text-right w-36">Available</th>
                     <th className="px-3 py-2.5 text-center w-12"></th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E3E8F0] dark:divide-slate-800 bg-white dark:bg-slate-900">
-                  {evaluatedRows.map((row, idx) => (
-                    <tr
-                      key={idx}
-                      className={cn(
-                        row.insufficient &&
-                          "bg-red-50/80 dark:bg-red-950/40 text-[#C62828]"
-                      )}
-                    >
-                      <td className="px-3 py-2.5 text-xs text-slate-500 tabular-nums">
-                        {idx + 1}
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <SearchableCombobox
-                          options={looseItemOptions}
-                          value={row.itemId}
-                          onChange={(val) => updateRow(idx, { itemId: val })}
-                          placeholder="Select loose item..."
-                        />
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <Input
-                          type="number"
-                          min={0.001}
-                          step="0.001"
-                          value={row.qtyPerUnit === 0 ? "" : row.qtyPerUnit}
-                          onChange={(e) =>
-                            updateRow(idx, {
-                              qtyPerUnit:
-                                e.target.value === ""
-                                  ? 0
-                                  : Number(e.target.value),
-                            })
-                          }
-                          className="h-9 text-right tabular-nums"
-                        />
-                      </td>
-                      <td className="px-3 py-2.5 text-right font-semibold tabular-nums">
-                        {row.totalQty.toLocaleString()} {row.item?.uom || ""}
-                      </td>
-                      <td
-                        className={cn(
-                          "px-3 py-2.5 text-right font-semibold tabular-nums",
-                          row.insufficient
-                            ? "text-[#C62828]"
-                            : "text-slate-700 dark:text-slate-200"
-                        )}
-                      >
-                        {row.itemId && locationId
-                          ? `${row.available.toLocaleString()} ${row.item?.uom || ""}`
-                          : "—"}
-                      </td>
-                      <td className="px-3 py-2.5 text-center">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          disabled={inputs.length <= 1}
-                          onClick={() => removeRow(idx)}
-                          className="h-8 w-8 text-slate-400 hover:text-[#C62828]"
-                          aria-label="Remove input row"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
+                  {inputs.map((row, idx) => {
+                    const otherSelectedIds = inputs
+                      .filter((_, i) => i !== idx)
+                      .map((r) => r.itemId)
+                      .filter(Boolean);
+
+                    const excludeIds = outputItemId
+                      ? [outputItemId, ...otherSelectedIds]
+                      : otherSelectedIds;
+
+                    return (
+                      <tr key={idx}>
+                        <td className="px-3 py-2.5 text-xs text-slate-500 tabular-nums">
+                          {idx + 1}
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <ItemSelect
+                            value={row.itemId}
+                            isLoose={true}
+                            excludeIds={excludeIds}
+                            onChange={(val) => updateRow(idx, { itemId: val })}
+                            placeholder="Select loose item..."
+                          />
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <Input
+                            type="number"
+                            min={0.001}
+                            step="0.001"
+                            value={row.qtyPerUnit === 0 ? "" : row.qtyPerUnit}
+                            onChange={(e) =>
+                              updateRow(idx, {
+                                qtyPerUnit:
+                                  e.target.value === ""
+                                    ? 0
+                                    : Number(e.target.value),
+                              })
+                            }
+                            className="h-9 text-right tabular-nums"
+                          />
+                        </td>
+                        <td className="px-3 py-2.5 text-center">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            disabled={inputs.length <= 1}
+                            onClick={() => removeRow(idx)}
+                            className="h-8 w-8 text-slate-400 hover:text-[#C62828]"
+                            aria-label="Remove input row"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -401,16 +388,150 @@ export default function NewProductionPage() {
           </CardContent>
         </Card>
 
+        {/* Live Preview Panel */}
+        {isPreviewLoading && (
+          <Card className="border-[#E3E8F0] dark:border-slate-800">
+            <CardContent className="flex items-center gap-2 py-4 text-sm text-slate-500">
+              <Loader2 className="h-4 w-4 animate-spin text-[var(--brand-primary)]" />
+              Checking stock &amp; calculating BOM totals...
+            </CardContent>
+          </Card>
+        )}
+
+        {!isPreviewLoading && previewError && (
+          <Card className="border-red-200 bg-red-50/50 dark:border-red-900 dark:bg-red-950/20">
+            <CardHeader className="pb-2">
+              <CardTitle className="flex items-center gap-2 text-sm font-semibold text-[#C62828]">
+                <AlertCircle className="h-4 w-4" />
+                Cannot Produce
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <p className="text-sm font-medium text-[#C62828] whitespace-pre-wrap">
+                {previewError}
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                asChild
+                className="border-[#C62828] text-[#C62828] hover:bg-red-100"
+              >
+                <Link href="/convert/new">
+                  <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+                  Go to Convert (Draft Kept)
+                </Link>
+              </Button>
+            </CardContent>
+          </Card>
+        )}
+
+        {!isPreviewLoading && preview && !previewError && (
+          <Card
+            className={cn(
+              "border",
+              preview.canProduce
+                ? "border-emerald-200 bg-emerald-50/40 dark:border-emerald-900 dark:bg-emerald-950/20"
+                : "border-red-200 bg-red-50/50 dark:border-red-900 dark:bg-red-950/20"
+            )}
+          >
+            <CardHeader className="flex flex-row items-center justify-between gap-3 pb-3">
+              <CardTitle className="flex items-center gap-2 text-sm font-semibold">
+                {preview.canProduce ? (
+                  <>
+                    <CheckCircle2 className="h-4 w-4 text-[#2E7D32]" />
+                    <span className="text-[#2E7D32]">
+                      Preview: Ready to Produce {preview.output.qty} {preview.output.uom}{" "}
+                      {preview.output.itemName}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <AlertCircle className="h-4 w-4 text-[#C62828]" />
+                    <span className="text-[#C62828]">
+                      Preview: Insufficient Stock (canProduce: false)
+                    </span>
+                  </>
+                )}
+              </CardTitle>
+              {!preview.canProduce && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  asChild
+                  className="border-[#C62828] text-[#C62828] hover:bg-red-100"
+                >
+                  <Link href="/convert/new">
+                    <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+                    Go to Convert (Draft Kept)
+                  </Link>
+                </Button>
+              )}
+            </CardHeader>
+            <CardContent>
+              <div className="overflow-x-auto rounded-lg border border-[#E3E8F0] dark:border-slate-800 bg-white dark:bg-slate-900">
+                <table className="w-full border-collapse text-sm">
+                  <thead className="bg-[#EBF3FC] dark:bg-slate-800 text-xs font-semibold uppercase text-[#0D3C75] dark:text-slate-200">
+                    <tr>
+                      <th className="px-3 py-2 text-left">Item</th>
+                      <th className="px-3 py-2 text-right">Qty / Unit</th>
+                      <th className="px-3 py-2 text-right">Total Qty</th>
+                      <th className="px-3 py-2 text-right">Available</th>
+                      <th className="px-3 py-2 text-center">Sufficient</th>
+                      <th className="px-3 py-2 text-right">Short By</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E3E8F0] dark:divide-slate-800">
+                    {preview.lines.map((line) => (
+                      <tr
+                        key={line.itemId}
+                        className={cn(
+                          !line.sufficient &&
+                            "bg-red-50/70 dark:bg-red-950/30 text-[#C62828]"
+                        )}
+                      >
+                        <td className="px-3 py-2 font-medium">
+                          {line.itemCode} — {line.itemName}
+                        </td>
+                        <td className="px-3 py-2 text-right tabular-nums">
+                          {line.qtyPerUnit} {line.uom}
+                        </td>
+                        <td className="px-3 py-2 text-right font-semibold tabular-nums">
+                          {line.totalQty} {line.uom}
+                        </td>
+                        <td className="px-3 py-2 text-right tabular-nums">
+                          {line.available} {line.uom}
+                        </td>
+                        <td className="px-3 py-2 text-center font-semibold">
+                          {line.sufficient ? (
+                            <span className="text-[#2E7D32]">Yes</span>
+                          ) : (
+                            <span className="text-[#C62828]">No</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 text-right font-semibold tabular-nums">
+                          {line.sufficient ? "0" : `${line.shortBy} ${line.uom}`}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
         <div className="sticky bottom-0 z-10 flex items-center justify-end gap-3 rounded-lg border border-[#E3E8F0] dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm">
           <Button type="button" variant="outline" asChild>
             <Link href="/production">Cancel</Link>
           </Button>
           <Button
             type="submit"
-            disabled={createProduction.isPending || hasInsufficientStock}
+            disabled={!canCreate}
             className="bg-[var(--brand-primary)] text-white hover:bg-[var(--brand-primary-dark)]"
           >
-            {createProduction.isPending ? "Saving..." : "Save Job Card"}
+            {createProduction.isPending ? "Saving..." : "Create Job Card"}
           </Button>
         </div>
       </form>

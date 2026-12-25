@@ -18,6 +18,9 @@ export const queryKeys = {
   saleDetail: (id: string) => ["sale", id] as const,
   dashboard: ["dashboard"] as const,
   transfers: ["transfers"] as const,
+  transferDetail: (id: string) => ["transfer", id] as const,
   conversions: ["conversions"] as const,
+  conversionDetail: (id: string) => ["conversion", id] as const,
   productions: ["productions"] as const,
+  productionDetail: (id: string) => ["production", id] as const,
 } as const;
