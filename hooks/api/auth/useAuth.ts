@@ -3,68 +3,73 @@
 import { useRouter } from "next/navigation";
 
 import { useMutation } from "@tanstack/react-query";
-
 import { toast } from "sonner";
 
 import { login } from "@/lib/authentication";
-import type { LoginRequest } from "@/types/dto/auth.dto";
 import { useAuthStore } from "@/store/authStore";
+import { ADMIN_PRIVILEGES } from "@/types/dto/admin.dto";
+import type { LoginRequest } from "@/types/dto/auth.dto";
 
 export const { getAuthData, clearAuthData } = useAuthStore.getState();
 
-/**
- * Convert API error messages to user-friendly messages
- */
 function getFriendlyErrorMessage(errorMessage: string): string {
   const errorMap: Record<string, string> = {
-    'INVALID_LOGIN_CREDENTIALS': 'Invalid email or password. Please try again.',
+    INVALID_LOGIN_CREDENTIALS: "Invalid username or password. Please try again.",
   };
 
-  // Check if error message matches any known error code
   const friendlyMessage = errorMap[errorMessage.toUpperCase().trim()];
-  
+
   if (friendlyMessage) {
     return friendlyMessage;
   }
 
-  // If it's a code-like message (ALL_CAPS_WITH_UNDERSCORES), make it friendly
   if (/^[A-Z_]+$/.test(errorMessage.trim())) {
-    return 'Unable to log in. Please check your credentials and try again.';
+    return "Unable to log in. Please check your credentials and try again.";
   }
 
-  // Return the original message if it's already user-friendly
-  return errorMessage || 'An unexpected error occurred. Please try again.';
+  return errorMessage || "An unexpected error occurred. Please try again.";
 }
 
 export function useLoginMutation() {
   const router = useRouter();
   const setAuthData = useAuthStore((state) => state.setAuthData);
+  const setUser = useAuthStore((state) => state.setUser);
 
   return useMutation({
     mutationFn: async (data: LoginRequest) => {
       const result = await login(data);
 
-      if (result.status === "FAIL") {
-        throw new Error(result.message ?? "Invalid email or password.");
+      if (result.status === "FAIL" || result.status === "failed") {
+        throw new Error(result.message ?? "Invalid username or password.");
       }
 
-      // Store auth response in Zustand store (persisted to sessionStorage)
       if (result.data) {
         setAuthData(result.data);
+        const u = result.data.user;
+        const privs = (u.customClaims?.privileges || u.privileges || []) as any[];
+        const isSuper = u.role === "super_admin";
+
+        setUser({
+          id: u.uid,
+          username: u.displayName,
+          email: u.email,
+          isActive: u.customClaims?.isActive ?? true,
+          isSuperAdmin: isSuper,
+          allPrivileges: isSuper || privs.includes("all") || privs.length === ADMIN_PRIVILEGES.length,
+          privileges: privs.includes("all") ? [...ADMIN_PRIVILEGES] : privs,
+        });
       }
 
-return result;
+      return result;
     },
     onSuccess: () => {
       toast.success("Logged in successfully.");
       router.push("/dashboard");
     },
     onError: (error) => {
-      // Convert error message to user-friendly version
       const friendlyMessage = getFriendlyErrorMessage(error.message);
-      
+
       toast.error(friendlyMessage);
-      console.error("Login mutation failed:", error.message);
     },
   });
 }

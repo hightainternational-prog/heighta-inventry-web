@@ -1,8 +1,16 @@
 export const API_ENDPOINTS = {
   auth: {
-    LOGIN: "/api/v1/auth/login",
+    LOGIN: "/auth/login",
+    ME: "/auth/me",
     REFRESH_TOKEN: "/api/v1/auth/refresh-token",
     LOGOUT: "/api/v1/auth/logout",
+  },
+  admins: {
+    PRIVILEGES: "/admins/privileges",
+    BASE: "/admins",
+    BY_ID: (id: string) => `/admins/${id}`,
+    PRIVILEGES_BY_ID: (id: string) => `/admins/${id}/privileges`,
+    STATUS: (id: string) => `/admins/${id}/status`,
   },
   locations: {
     BASE: "/api/v1/locations",

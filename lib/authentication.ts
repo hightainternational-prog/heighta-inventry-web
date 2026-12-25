@@ -7,9 +7,12 @@ import { SignJWT, jwtVerify } from "jose";
 
 import { templateConfig } from "@/lib/config/template.config";
 import type { CommonResponseDataType } from "@/types/common";
+import {
+  ADMIN_PRIVILEGES,
+  type AdminPrivilege,
+} from "@/types/dto/admin.dto";
 import type { LoginRequest, LoginResponseData } from "@/types/dto/auth.dto";
 
-import api from "./axios";
 import { securityLogger } from "./security-logger";
 
 const secretKey = process.env.JWT_SECRET || "heighta-inventory-dev-secret";
@@ -21,9 +24,13 @@ export type Session = {
   user: {
     id: string;
     name: string;
+    username: string;
     email: string;
     role: string;
-    privileges: string[];
+    isActive: boolean;
+    isSuperAdmin: boolean;
+    allPrivileges: boolean;
+    privileges: AdminPrivilege[];
   };
   tokens: {
     accessToken: string;
@@ -54,17 +61,22 @@ export async function login(
 ): Promise<CommonResponseDataType<LoginResponseData | null>> {
   try {
     const { username, password } = data;
-    const apiUrl = process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_API_BASE_URL;
+
+    const apiUrl =
+      process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_API_BASE_URL;
+
     const isDemoMode = !apiUrl;
 
     if (isDemoMode) {
       const displayName = username.includes("@")
         ? username.split("@")[0]
-        : username || "Admin";
+        : username || "admin";
 
       const mockEmail = username.includes("@")
         ? username
         : `${username.toLowerCase().replace(/\s+/g, ".")}@heighta.lk`;
+
+      const allPrivs = [...ADMIN_PRIVILEGES];
 
       const mockApiData: LoginResponseData = {
         message: "Login successful (Demo Mode)",
@@ -72,13 +84,13 @@ export async function login(
         refreshToken: "demo-refresh-token-" + Date.now(),
         expiresIn: "86400",
         user: {
-          uid: "demo-user-id",
+          uid: "adm-super-1",
           email: mockEmail,
           displayName,
           emailVerified: true,
-          role: "admin",
-          privileges: ["all"],
-          customClaims: { role: "admin", privileges: ["all"] },
+          role: "super_admin",
+          privileges: allPrivs,
+          customClaims: { role: "super_admin", privileges: allPrivs },
         },
       };
 
@@ -88,9 +100,13 @@ export async function login(
         user: {
           id: mockApiData.user.uid,
           name: mockApiData.user.displayName,
+          username: displayName,
           email: mockApiData.user.email,
-          role: mockApiData.user.role,
-          privileges: mockApiData.user.privileges || [],
+          role: "super_admin",
+          isActive: true,
+          isSuperAdmin: true,
+          allPrivileges: true,
+          privileges: allPrivs,
         },
         tokens: {
           accessToken: mockApiData.idToken,
@@ -118,38 +134,93 @@ export async function login(
       };
     }
 
-    const response = await api.post<CommonResponseDataType<LoginResponseData>>(
-      "/api/v1/auth/login",
-      { username, email: username, password }
-    );
+    const base = apiUrl.replace(/\/$/, "");
 
-    const apiResponse = response.data;
+    const response = await axios.post(`${base}/auth/login`, {
+      username,
+      password,
+    });
 
-    if (apiResponse.status === "FAIL") {
-      securityLogger.logLoginFailure(username, apiResponse.message || "Login failed");
+    const envelope = response.data;
 
-      return apiResponse;
+    const isOk = envelope?.status === "success" || envelope?.status === "SUCCESS";
+
+    if (!isOk || !envelope?.data) {
+      const msg = Array.isArray(envelope?.message)
+        ? envelope.message.join(", ")
+        : envelope?.message || "Invalid username or password";
+
+      securityLogger.logLoginFailure(username, msg);
+
+      return { status: "FAIL", message: msg, data: null };
     }
 
-    const apiData = apiResponse.data;
+    const accessToken: string = envelope.data.accessToken;
+
+    let userPayload = envelope.data.user || {};
+
+    if (
+      userPayload.allPrivileges === undefined &&
+      !Array.isArray(userPayload.privileges)
+    ) {
+      try {
+        const meRes = await axios.get(`${base}/auth/me`, {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+
+        if (meRes.data?.data) {
+          userPayload = { ...userPayload, ...meRes.data.data };
+        }
+      } catch {
+        // Fallback to admin detail if /auth/me omits privileges
+      }
+    }
+
+    if (
+      userPayload.allPrivileges === undefined &&
+      !Array.isArray(userPayload.privileges) &&
+      userPayload.id
+    ) {
+      try {
+        const admRes = await axios.get(`${base}/admins/${userPayload.id}`, {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+
+        if (admRes.data?.data) {
+          userPayload = { ...userPayload, ...admRes.data.data };
+        }
+      } catch {
+        // Ignore if user lacks admins privilege
+      }
+    }
 
     const sessionExpires = data.rememberMe
       ? new Date(Date.now() + 1000 * 60 * 60 * 24 * 7)
-      : new Date(Date.now() + 1000 * parseInt(apiData.expiresIn || "3600"));
+      : new Date(Date.now() + 1000 * 60 * 60 * 24);
 
-    const privileges = apiData.user.customClaims?.privileges || apiData.user.privileges || [];
+    const privileges: AdminPrivilege[] = Array.isArray(userPayload.privileges)
+      ? userPayload.privileges
+      : [];
+
+    const allPrivileges = Boolean(userPayload.allPrivileges);
+    const isSuperAdmin = Boolean(userPayload.isSuperAdmin);
+    const resolvedUsername = userPayload.username || username;
 
     const sessionPayload: Session = {
       user: {
-        id: apiData.user.uid,
-        name: apiData.user.displayName,
-        email: apiData.user.email,
-        role: apiData.user.role,
+        id: userPayload.id || userPayload.uid || "",
+        name: resolvedUsername,
+        username: resolvedUsername,
+        email: `${resolvedUsername}@heighta.lk`,
+        role: isSuperAdmin ? "super_admin" : "admin",
+        isActive: userPayload.isActive ?? true,
+        isSuperAdmin,
+        allPrivileges,
         privileges,
       },
       tokens: {
-        accessToken: apiData.idToken,
-        refreshToken: apiData.refreshToken,
+        accessToken,
+        refreshToken: "",
       },
       expires: sessionExpires,
     };
@@ -166,24 +237,42 @@ export async function login(
       sameSite: "lax",
     });
 
-    securityLogger.logLoginSuccess(apiData.user.uid, apiData.user.email);
+    securityLogger.logLoginSuccess(sessionPayload.user.id, resolvedUsername);
 
-    return apiResponse;
+    const responseData: LoginResponseData = {
+      message: envelope.message || "Login successful",
+      idToken: accessToken,
+      refreshToken: "",
+      expiresIn: "86400",
+      user: {
+        uid: sessionPayload.user.id,
+        email: sessionPayload.user.email,
+        displayName: resolvedUsername,
+        emailVerified: true,
+        role: sessionPayload.user.role,
+        privileges,
+        customClaims: {
+          role: sessionPayload.user.role,
+          privileges,
+          isActive: sessionPayload.user.isActive,
+        },
+      },
+    };
+
+    return {
+      status: "SUCCESS",
+      message: envelope.message || "Login successful",
+      data: responseData,
+    };
   } catch (error: any) {
-    console.error("Login Server Action Failed:", error);
+    const rawMsg = error.response?.data?.message || error.message || "Login failed.";
+    const msg = Array.isArray(rawMsg) ? rawMsg.join(", ") : rawMsg;
 
-    const isInternalError = error.message?.includes("No refresh token");
-
-    if (!isInternalError) {
-      securityLogger.logLoginFailure(
-        data.username,
-        error.response?.data?.message || error.message || "Unknown error"
-      );
-    }
+    securityLogger.logLoginFailure(data.username, msg);
 
     return {
       status: "FAIL",
-      message: error.response?.data?.message || "An unexpected server error occurred.",
+      message: msg,
       data: null,
     };
   }
@@ -208,6 +297,41 @@ export async function getSession(): Promise<Session | null> {
   }
 
   return decrypted;
+}
+
+export async function updateSessionUserPrivileges(patch: {
+  username?: string;
+  isActive?: boolean;
+  isSuperAdmin?: boolean;
+  allPrivileges?: boolean;
+  privileges?: AdminPrivilege[];
+}): Promise<Session | null> {
+  const session = await getSession();
+
+  if (!session) return null;
+
+  const updated: Session = {
+    ...session,
+    user: {
+      ...session.user,
+      ...patch,
+      name: patch.username ?? session.user.name,
+    },
+  };
+
+  const encryptedSession = await encrypt({
+    ...updated,
+    exp: Math.floor(new Date(updated.expires).getTime() / 1000),
+  });
+
+  (await cookies()).set(SESSION_COOKIE_NAME, encryptedSession, {
+    expires: new Date(updated.expires),
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+  });
+
+  return updated;
 }
 
 export async function logout() {
@@ -246,26 +370,4 @@ export async function updateAccessTokenInSession(newAccessToken: string): Promis
   });
 
   securityLogger.logTokenRefreshSuccess(session.user.id);
-}
-
-export async function refreshToken(
-  token: string
-): Promise<CommonResponseDataType<{ idToken: string; refreshToken: string; expiresIn: string } | null>> {
-  try {
-    const response = await axios.post<
-      CommonResponseDataType<{ idToken: string; refreshToken: string; expiresIn: string }>
-    >(`${api.defaults.baseURL}/api/v1/auth/refresh-token`, { refreshToken: token });
-
-    return response.data;
-  } catch (error: any) {
-    securityLogger.logTokenRefreshFailure(
-      error.response?.data?.message || error.message || "Unknown error"
-    );
-
-    return {
-      status: "FAIL",
-      message: error.response?.data?.message || "Session expired. Please log in again.",
-      data: null,
-    };
-  }
 }

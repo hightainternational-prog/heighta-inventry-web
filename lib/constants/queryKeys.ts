@@ -1,4 +1,8 @@
 export const queryKeys = {
+  authMe: ["auth-me"] as const,
+  admins: ["admins"] as const,
+  adminPrivileges: ["admin-privileges"] as const,
+  adminDetail: (id: string) => ["admin", id] as const,
   locations: ["locations"] as const,
   brands: ["brands"] as const,
   chemicals: ["chemicals"] as const,

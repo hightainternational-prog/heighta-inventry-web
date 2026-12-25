@@ -2,26 +2,20 @@ import type { AxiosError } from "axios";
 import axios from "axios";
 import { toast } from "sonner";
 
-import {
-  getSession,
-  removeSession,
-  updateAccessTokenInSession,
-} from "@/lib/authentication";
-import type { CommonResponseDataType } from "@/types/common";
+import { getSession, removeSession } from "@/lib/authentication";
+import type { ApiError } from "@/types/common";
 
-let isRefreshing = false;
-let failedQueue: { resolve: (value: string) => void; reject: (reason?: any) => void }[] = [];
+function formatErrorMessage(raw: unknown, fallback: string): string {
+  if (Array.isArray(raw)) {
+    return raw.join(", ");
+  }
 
-const processQueue = (error: AxiosError | null, token: string | null = null) => {
-  failedQueue.forEach((prom) => {
-    if (error) {
-      prom.reject(error);
-    } else {
-      prom.resolve(token!);
-    }
-  });
-  failedQueue = [];
-};
+  if (typeof raw === "string" && raw.trim()) {
+    return raw;
+  }
+
+  return fallback;
+}
 
 const api = axios.create({
   baseURL:
@@ -35,10 +29,14 @@ const api = axios.create({
 });
 
 api.interceptors.request.use(async (config) => {
-  const session = await getSession();
+  const isLoginRequest = config.url?.includes("/auth/login");
 
-  if (session?.tokens.accessToken) {
-    config.headers.Authorization = `Bearer ${session.tokens.accessToken}`;
+  if (!isLoginRequest) {
+    const session = await getSession();
+
+    if (session?.tokens.accessToken) {
+      config.headers.Authorization = `Bearer ${session.tokens.accessToken}`;
+    }
   }
 
   return config;
@@ -46,76 +44,36 @@ api.interceptors.request.use(async (config) => {
 
 api.interceptors.response.use(
   (response) => response,
-  async (error: AxiosError<CommonResponseDataType>) => {
-    const originalRequest = error.config as typeof error.config & { _retry?: boolean };
+  async (error: AxiosError<{ message?: string | string[] }>) => {
+    const originalRequest = error.config;
+    const status = error.response?.status ?? 0;
+    const isLoginEndpoint = originalRequest?.url?.includes("/auth/login") ?? false;
 
-    const isAuthEndpoint = originalRequest?.url
-      ? originalRequest.url.includes("/auth/login") ||
-        originalRequest.url.includes("/auth/register") ||
-        originalRequest.url.includes("/auth/refresh-token") ||
-        originalRequest.url.includes("/forgot-password") ||
-        originalRequest.url.includes("/reset-password")
-      : false;
+    const message = formatErrorMessage(
+      error.response?.data?.message,
+      error.message || "An unexpected error occurred."
+    );
 
-    if (
-      error.response?.status === 401 &&
-      originalRequest &&
-      !originalRequest._retry &&
-      !isAuthEndpoint
-    ) {
-      if (isRefreshing) {
-        return new Promise((resolve, reject) => {
-          failedQueue.push({ resolve, reject });
-        }).then((token) => {
-          originalRequest.headers!["Authorization"] = "Bearer " + token;
+    if (status === 401 && !isLoginEndpoint) {
+      await removeSession();
 
-          return api(originalRequest);
-        });
+      if (typeof window !== "undefined") {
+        window.location.href = "/sign-in";
       }
 
-      originalRequest._retry = true;
-      isRefreshing = true;
+      const apiErr: ApiError = { status, message };
 
-      try {
-        const session = await getSession();
-
-        if (!session?.tokens.refreshToken) throw new Error("No refresh token available.");
-
-        const { data } = await axios.post<
-          CommonResponseDataType<{ idToken: string; refreshToken: string; expiresIn: string }>
-        >(`${api.defaults.baseURL}/api/v1/auth/refresh-token`, {
-          refreshToken: session.tokens.refreshToken,
-        });
-
-        const newAccessToken = data.data.idToken;
-
-        await updateAccessTokenInSession(newAccessToken);
-        api.defaults.headers.common["Authorization"] = "Bearer " + newAccessToken;
-        processQueue(null, newAccessToken);
-        originalRequest.headers!["Authorization"] = "Bearer " + newAccessToken;
-
-        return api(originalRequest);
-      } catch (refreshError) {
-        processQueue(refreshError as AxiosError, null);
-        await removeSession();
-
-        if (typeof window !== "undefined") window.location.href = "/sign-in";
-
-        return Promise.reject(refreshError);
-      } finally {
-        isRefreshing = false;
-      }
+      return Promise.reject(apiErr);
     }
 
-    if (typeof window !== "undefined") {
-      if (error.response && !isAuthEndpoint) {
-        toast.error(error.response.data?.message || "An error occurred.");
-      } else if (!error.response && !isAuthEndpoint) {
-        toast.error(error.message);
-      }
+    if (typeof window !== "undefined" && !isLoginEndpoint) {
+      // 403 and other errors show backend message without logging out
+      toast.error(message);
     }
 
-    return Promise.reject(error);
+    const apiErr: ApiError = { status, message };
+
+    return Promise.reject(apiErr);
   }
 );
 

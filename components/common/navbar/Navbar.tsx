@@ -43,6 +43,7 @@ const ROUTE_TITLES: Record<string, string> = {
   "/settings/locations": "Locations",
   "/settings/brands": "Brands",
   "/settings/chemicals": "Chemicals",
+  "/admins": "Admins & Privileges",
 };
 
 function resolvePageTitle(pathname: string): string {

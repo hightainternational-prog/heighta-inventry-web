@@ -12,6 +12,7 @@ import {
   Package,
   RefreshCw,
   Settings,
+  ShieldCheck,
   ShoppingCart,
   Tag,
   TrendingUp,
@@ -37,6 +38,7 @@ const ICON_MAP: Record<SidebarIconName, React.ComponentType<{ className?: string
   locations: MapPin,
   brands: Tag,
   chemicals: FlaskConical,
+  admins: ShieldCheck,
 };
 
 const SidebarMenu = React.forwardRef<HTMLElement, React.HTMLAttributes<HTMLElement>>(

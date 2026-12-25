@@ -1,3 +1,5 @@
+import type { AdminPrivilege } from "@/types/dto/admin.dto";
+
 export type SidebarIconName =
   | "dashboard"
   | "items"
@@ -12,7 +14,8 @@ export type SidebarIconName =
   | "settings"
   | "locations"
   | "brands"
-  | "chemicals";
+  | "chemicals"
+  | "admins";
 
 export type SidebarNavItem = {
   id: number;
@@ -20,7 +23,7 @@ export type SidebarNavItem = {
   title: string;
   icon?: SidebarIconName;
   url?: string;
-  value?: string;
+  value?: AdminPrivilege | "settings";
   children?: SidebarNavItem[];
   count?: number;
   external?: boolean;
@@ -81,7 +84,7 @@ export const sidebarData: SidebarNavItem[] = [
     title: "Convert",
     url: "/convert",
     icon: "convert",
-    value: "convert",
+    value: "conversions",
   },
   {
     id: 8,
@@ -89,7 +92,7 @@ export const sidebarData: SidebarNavItem[] = [
     title: "Production (BOM)",
     url: "/production",
     icon: "production",
-    value: "production",
+    value: "productions",
   },
   {
     id: 9,
@@ -121,7 +124,7 @@ export const sidebarData: SidebarNavItem[] = [
         title: "Locations",
         url: "/settings/locations",
         icon: "locations",
-        value: "settings.locations",
+        value: "locations",
       },
       {
         id: 112,
@@ -129,7 +132,7 @@ export const sidebarData: SidebarNavItem[] = [
         title: "Brands",
         url: "/settings/brands",
         icon: "brands",
-        value: "settings.brands",
+        value: "brands",
       },
       {
         id: 113,
@@ -137,8 +140,16 @@ export const sidebarData: SidebarNavItem[] = [
         title: "Chemicals",
         url: "/settings/chemicals",
         icon: "chemicals",
-        value: "settings.chemicals",
+        value: "chemicals",
       },
     ],
+  },
+  {
+    id: 12,
+    type: "link",
+    title: "Admins",
+    url: "/admins",
+    icon: "admins",
+    value: "admins",
   },
 ];
