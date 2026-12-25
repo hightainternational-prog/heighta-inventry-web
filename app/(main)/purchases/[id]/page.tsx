@@ -14,31 +14,38 @@ import { StatusBadge } from "@/components/common/StatusBadge";
 import { Button } from "@/components/ui/button";
 import {
   useCancelPurchase,
-  useItems,
   useLocations,
-  usePurchases,
+  usePurchase,
   useSuppliers,
 } from "@/hooks/api/useInventory";
 import { usePageTitle } from "@/hooks/usePageTitle";
 
 export default function ViewPurchasePage() {
   const params = useParams<{ id: string }>();
-  const { data: purchases = [] } = usePurchases();
+  const { data: purchase, isLoading, isError } = usePurchase(params.id);
   const { data: suppliers = [] } = useSuppliers();
   const { data: locations = [] } = useLocations();
-  const { data: items = [] } = useItems();
   const cancelPurchase = useCancelPurchase();
 
   const [confirmCancel, setConfirmCancel] = useState(false);
 
-  const purchase = purchases.find((p) => p.id === params.id);
-
   usePageTitle(purchase ? `Purchase ${purchase.invoiceNo}` : "Purchase");
 
-  if (!purchase) {
+  if (isLoading) {
+    return (
+      <div className="flex h-64 flex-col items-center justify-center p-6">
+        <div className="h-8 w-8 animate-spin rounded-full border-4 border-[var(--brand-primary)] border-t-transparent" />
+        <p className="mt-3 text-sm text-slate-500">Loading purchase...</p>
+      </div>
+    );
+  }
+
+  if (isError || !purchase) {
     return (
       <div className="p-6 text-center space-y-3">
-        <p className="text-sm text-slate-600">Purchase record not found.</p>
+        <p className="text-sm text-slate-600">
+          {isError ? "Unable to load purchase record." : "Purchase record not found."}
+        </p>
         <Button asChild variant="outline">
           <Link href="/purchases">Back to Purchases</Link>
         </Button>
@@ -49,11 +56,27 @@ export default function ViewPurchasePage() {
   const supplier = suppliers.find((s) => s.id === purchase.supplierId);
   const location = locations.find((l) => l.id === purchase.locationId);
 
+  const supplierLabel = purchase.supplierName
+    ? purchase.supplierCode
+      ? `${purchase.supplierCode} — ${purchase.supplierName}`
+      : purchase.supplierName
+    : supplier
+      ? `${supplier.code} — ${supplier.name}`
+      : "—";
+
+  const locationLabel = purchase.locationName
+    ? purchase.locationCode
+      ? `${purchase.locationCode} — ${purchase.locationName}`
+      : purchase.locationName
+    : location
+      ? `${location.code} — ${location.name}`
+      : "—";
+
   return (
     <div className="space-y-5 p-4 md:p-6">
       <PageHeader
         title={`Purchase ${purchase.invoiceNo}`}
-        description={`${supplier?.name || "Supplier"} • ${purchase.date}`}
+        description={`${purchase.supplierName || supplier?.name || "Supplier"} • ${purchase.date}`}
         backHref="/purchases"
         actions={
           <>
@@ -79,8 +102,8 @@ export default function ViewPurchasePage() {
         documentNo={purchase.invoiceNo}
         date={purchase.date}
         meta={[
-          { label: "Supplier", value: supplier ? `${supplier.code} — ${supplier.name}` : "—" },
-          { label: "Warehouse", value: location ? `${location.code} — ${location.name}` : "—" },
+          { label: "Supplier", value: supplierLabel },
+          { label: "Warehouse", value: locationLabel },
           { label: "Status", value: purchase.status.toUpperCase() },
           { label: "Supplier Contact", value: supplier?.contactNo || "—" },
         ]}
@@ -98,23 +121,23 @@ export default function ViewPurchasePage() {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200">
-            {purchase.items.map((line, idx) => {
-              const item = items.find((i) => i.id === line.itemId);
-
-              return (
-                <tr key={idx}>
-                  <td className="px-3 py-2 text-xs text-slate-500 tabular-nums">
-                    {idx + 1}
-                  </td>
-                  <td className="px-3 py-2 font-mono text-xs">{item?.code || "—"}</td>
-                  <td className="px-3 py-2 font-medium">{item?.name || "—"}</td>
-                  <td className="px-3 py-2">{item?.uom || "—"}</td>
-                  <td className="px-3 py-2 text-right font-semibold tabular-nums">
-                    {line.qty.toLocaleString()}
-                  </td>
-                </tr>
-              );
-            })}
+            {purchase.items.map((line, idx) => (
+              <tr key={line.id ?? idx}>
+                <td className="px-3 py-2 text-xs text-slate-500 tabular-nums">
+                  {idx + 1}
+                </td>
+                <td className="px-3 py-2 font-mono text-xs">
+                  {line.itemCode || "—"}
+                </td>
+                <td className="px-3 py-2 font-medium">
+                  {line.itemName || "—"}
+                </td>
+                <td className="px-3 py-2">{line.uom || "—"}</td>
+                <td className="px-3 py-2 text-right font-semibold tabular-nums">
+                  {line.qty.toLocaleString()}
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </PrintableDocument>

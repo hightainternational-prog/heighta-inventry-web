@@ -1,46 +1,44 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 
 import { AlertTriangle, Plus, Trash2 } from "lucide-react";
 
-import { SearchableCombobox, type ComboboxOption } from "@/components/common/SearchableCombobox";
+import { ItemSelect } from "@/components/items/ItemSelect";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useStock } from "@/hooks/api/useInventory";
 import { cn } from "@/lib/utils";
-import { useInventoryStore } from "@/store/inventoryStore";
 import { validateItemQuantity } from "@/types/dto/item.dto";
 import type { Item, TransactionLineItem } from "@/types/inventory";
 
 interface LineItemsEditorProps {
   rows: TransactionLineItem[];
   onChange: (rows: TransactionLineItem[]) => void;
-  items: Item[];
+  items?: Item[];
   locationId?: string;
   checkStockWarning?: boolean;
   blockInsufficient?: boolean;
+  onResolvedItemsChange?: (itemsById: Record<string, Item>) => void;
 }
 
 export function LineItemsEditor({
   rows,
   onChange,
-  items,
+  items = [],
   locationId,
   checkStockWarning = false,
   blockInsufficient = false,
+  onResolvedItemsChange,
 }: LineItemsEditorProps) {
-  const stock = useInventoryStore((s) => s.stock);
+  const { data: stock = [] } = useStock();
 
-  const activeItems = items.filter((i) => i.status === "active");
+  const [selectedItemsById, setSelectedItemsById] = useState<
+    Record<string, Item>
+  >({});
 
-  const itemOptions: ComboboxOption[] = activeItems.map((item) => ({
-    value: item.id,
-    label: `${item.code} — ${item.name}`,
-    sublabel: item.isLoose
-      ? `UOM: ${item.uom} • Loose (up to 3 decimals)`
-      : `UOM: ${item.uom} • Pack: ${item.packSize ?? "—"} ${item.packUnit ?? ""}`,
-    keywords: `${item.code} ${item.name} ${item.uom}`,
-  }));
+  const resolveItem = (itemId: string): Item | undefined =>
+    selectedItemsById[itemId] ?? items.find((i) => i.id === itemId);
 
   const getAvailable = (itemId: string): number => {
     if (!locationId || !itemId) return 0;
@@ -53,6 +51,25 @@ export function LineItemsEditor({
 
   const updateRow = (index: number, patch: Partial<TransactionLineItem>) => {
     onChange(rows.map((r, i) => (i === index ? { ...r, ...patch } : r)));
+  };
+
+  const handleSelectItem = (index: number, itemId: string, item?: Item) => {
+    if (item) {
+      setSelectedItemsById((prev) => {
+        const next = { ...prev, [item.id]: item };
+
+        onResolvedItemsChange?.(next);
+
+        return next;
+      });
+    }
+
+    updateRow(index, {
+      itemId,
+      itemCode: item?.code,
+      itemName: item?.name,
+      uom: item?.uom,
+    });
   };
 
   const addRow = () => {
@@ -80,8 +97,9 @@ export function LineItemsEditor({
           </thead>
           <tbody className="divide-y divide-[#E3E8F0] dark:divide-slate-800 bg-white dark:bg-slate-900">
             {rows.map((row, index) => {
-              const selectedItem = items.find((i) => i.id === row.itemId);
+              const selectedItem = resolveItem(row.itemId);
               const available = getAvailable(row.itemId);
+              const uomLabel = selectedItem?.uom || row.uom;
 
               const qtyCheck = selectedItem
                 ? validateItemQuantity(Number(row.qty), selectedItem.isLoose)
@@ -106,16 +124,15 @@ export function LineItemsEditor({
                     {index + 1}
                   </td>
                   <td className="px-3 py-2.5">
-                    <SearchableCombobox
-                      options={itemOptions}
+                    <ItemSelect
                       value={row.itemId}
-                      onChange={(val) => updateRow(index, { itemId: val })}
+                      onChange={(val, item) => handleSelectItem(index, val, item)}
                       placeholder="Select item..."
                       searchPlaceholder="Search by code or name..."
                     />
                   </td>
                   <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300">
-                    {selectedItem ? selectedItem.uom : "—"}
+                    {uomLabel || "—"}
                   </td>
                   <td className="px-3 py-2.5 text-right font-medium tabular-nums">
                     {row.itemId && locationId ? (
@@ -126,7 +143,7 @@ export function LineItemsEditor({
                             : "text-slate-700 dark:text-slate-200"
                         }
                       >
-                        {available.toLocaleString()} {selectedItem?.uom}
+                        {available.toLocaleString()} {uomLabel}
                       </span>
                     ) : (
                       <span className="text-slate-400">—</span>

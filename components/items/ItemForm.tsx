@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -45,6 +45,7 @@ import {
   useSaveItem,
 } from "@/hooks/api/useInventory";
 import {
+  ALL_ITEM_UOMS,
   LOOSE_UOMS,
   PACKED_UOMS,
   itemDtoSchema,
@@ -58,9 +59,31 @@ interface ItemFormProps {
 
 export function ItemForm({ initialItem }: ItemFormProps) {
   const router = useRouter();
-  const { data: chemicals = [] } = useChemicals();
-  const { data: brands = [] } = useBrands();
+  const [chemSearch, setChemSearch] = useState("");
+  const [debouncedChemSearch, setDebouncedChemSearch] = useState("");
+  const [brandSearch, setBrandSearch] = useState("");
+  const [debouncedBrandSearch, setDebouncedBrandSearch] = useState("");
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedChemSearch(chemSearch.trim()), 250);
+
+    return () => clearTimeout(t);
+  }, [chemSearch]);
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedBrandSearch(brandSearch.trim()), 250);
+
+    return () => clearTimeout(t);
+  }, [brandSearch]);
+
+  const { data: chemicals = [], isFetching: isFetchingChemicals } =
+    useChemicals(debouncedChemSearch);
+
+  const { data: brands = [], isFetching: isFetchingBrands } =
+    useBrands(debouncedBrandSearch);
+
   const saveItem = useSaveItem();
+
   const saveBrand = useSaveBrand();
 
   const [brandModalOpen, setBrandModalOpen] = useState(false);
@@ -73,7 +96,7 @@ export function ItemForm({ initialItem }: ItemFormProps) {
     defaultValues: {
       code: initialItem?.code || "",
       name: initialItem?.name || "",
-      chemicalId: initialItem?.chemicalId || "",
+      chemicalId: initialItem?.chemicalId || null,
       isLoose: initialIsLoose,
       uom: initialItem
         ? initialItem.uom.toUpperCase()
@@ -81,16 +104,64 @@ export function ItemForm({ initialItem }: ItemFormProps) {
           ? "L"
           : "DRUM",
       brandId: initialItem?.brandId ?? null,
-      packSize: initialIsLoose ? null : initialItem?.packSize ?? 160,
-      packUnit: initialIsLoose ? null : initialItem?.packUnit ?? "kg",
-      canConvertToLoose: !initialIsLoose,
+      packSize: initialIsLoose ? null : initialItem?.packSize ?? null,
+      packUnit: initialIsLoose
+        ? null
+        : initialItem?.packUnit
+          ? initialItem.packUnit.toUpperCase()
+          : null,
+      canConvertToLoose: false,
       looseEquivalent:
         initialIsLoose
           ? null
-          : initialItem?.looseEquivalent ?? 200,
+          : initialItem?.looseEquivalent ?? null,
       reorderLevel: initialItem?.reorderLevel ?? null,
     },
   });
+
+  const chemicalOptions = useMemo(() => {
+    const opts = chemicals.map((c) => ({
+      value: c.id,
+      label: c.name,
+      sublabel: c.casNo ? `CAS: ${c.casNo}` : undefined,
+    }));
+
+    if (
+      initialItem?.chemicalId &&
+      initialItem.chemicalName &&
+      !opts.some((o) => o.value === initialItem.chemicalId)
+    ) {
+      opts.unshift({
+        value: initialItem.chemicalId,
+        label: initialItem.chemicalName,
+        sublabel: undefined,
+      });
+    }
+
+    return opts;
+  }, [chemicals, initialItem]);
+
+  const brandOptions = useMemo(() => {
+    const opts = brands.map((b) => ({
+      value: b.id,
+      label: b.name,
+      sublabel: b.description,
+    }));
+
+    if (
+      initialItem?.brandId &&
+      initialItem.brandName &&
+      !opts.some((o) => o.value === initialItem.brandId)
+    ) {
+      opts.unshift({
+        value: initialItem.brandId,
+        label: initialItem.brandName,
+        sublabel: undefined,
+      });
+    }
+
+    return opts;
+  }, [brands, initialItem]);
 
   const isLoose = form.watch("isLoose");
 
@@ -137,13 +208,17 @@ export function ItemForm({ initialItem }: ItemFormProps) {
       id: initialItem?.id,
       code: values.code,
       name: values.name,
-      chemicalId: values.chemicalId,
+      chemicalId: values.chemicalId || "",
       isLoose: values.isLoose,
       uom: values.uom,
       brandId: values.brandId ?? null,
       packSize: values.isLoose ? null : values.packSize ?? null,
       packUnit: values.isLoose ? null : values.packUnit ?? null,
-      canConvertToLoose: !values.isLoose,
+      canConvertToLoose:
+        !values.isLoose &&
+        values.looseEquivalent !== null &&
+        values.looseEquivalent !== undefined &&
+        values.looseEquivalent > 0,
       looseEquivalent:
         values.isLoose
           ? null
@@ -209,20 +284,22 @@ export function ItemForm({ initialItem }: ItemFormProps) {
                 name="chemicalId"
                 render={({ field, fieldState }) => (
                   <FormItem className="sm:col-span-2">
-                    <FormLabel>Chemical *</FormLabel>
+                    <FormLabel>Chemical</FormLabel>
                     <FormControl>
                       <SearchableCombobox
-                        options={chemicals.map((c) => ({
-                          value: c.id,
-                          label: c.name,
-                          sublabel: c.casNo ? `CAS: ${c.casNo}` : undefined,
-                        }))}
+                        options={chemicalOptions}
                         value={String(field.value ?? "")}
-                        onChange={field.onChange}
-                        placeholder="Select chemical..."
+                        onChange={(val) => field.onChange(val || null)}
+                        placeholder="Select chemical (optional)..."
+                        allowClear
+                        onSearchChange={setChemSearch}
+                        isLoading={isFetchingChemicals}
                         error={Boolean(fieldState.error)}
                       />
                     </FormControl>
+                    <FormDescription>
+                      Optional — leave blank for unrelated items.
+                    </FormDescription>
                     <FormMessage />
                   </FormItem>
                 )}
@@ -238,8 +315,8 @@ export function ItemForm({ initialItem }: ItemFormProps) {
                       <FormLabel className="text-sm font-medium">Is loose</FormLabel>
                       <FormDescription className="text-xs">
                         {field.value
-                          ? "Loose item: UOM is L or KG, Brand is optional, and quantities allow up to 3 decimals."
-                          : "Packed item: UOM is DRUM, PACK, or UNIT, with Brand, Pack Size, and Unit required."}
+                          ? "Loose item: UOM is L or KG, quantities allow up to 3 decimals, and loose equivalent is not allowed."
+                          : "Packed item: UOM is DRUM, PACK, or UNIT; Pack Size & Pack Size Unit must be provided together."}
                       </FormDescription>
                     </div>
                     <FormControl>
@@ -291,7 +368,7 @@ export function ItemForm({ initialItem }: ItemFormProps) {
                 render={({ field, fieldState }) => (
                   <FormItem>
                     <div className="flex items-center justify-between">
-                      <FormLabel>Brand {!isLoose && "*"}</FormLabel>
+                      <FormLabel>Brand</FormLabel>
                       <button
                         type="button"
                         onClick={() => setBrandModalOpen(true)}
@@ -303,17 +380,13 @@ export function ItemForm({ initialItem }: ItemFormProps) {
                     </div>
                     <FormControl>
                       <SearchableCombobox
-                        options={brands.map((b) => ({
-                          value: b.id,
-                          label: b.name,
-                          sublabel: b.description,
-                        }))}
+                        options={brandOptions}
                         value={String(field.value ?? "")}
                         onChange={(val) => field.onChange(val || null)}
-                        placeholder={
-                          isLoose ? "Select brand (optional)..." : "Select brand..."
-                        }
-                        allowClear={isLoose}
+                        placeholder="Select brand (optional)..."
+                        allowClear
+                        onSearchChange={setBrandSearch}
+                        isLoading={isFetchingBrands}
                         error={Boolean(fieldState.error)}
                         onCreateNew={(term) => {
                           setNewBrandName(term);
@@ -335,11 +408,12 @@ export function ItemForm({ initialItem }: ItemFormProps) {
                       name="packSize"
                       render={({ field }) => (
                         <FormItem>
-                          <FormLabel>Pack Size *</FormLabel>
+                          <FormLabel>Pack Size</FormLabel>
                           <FormControl>
                             <Input
                               type="number"
-                              step="any"
+                              step="0.001"
+                              min={0}
                               placeholder="e.g. 160"
                               value={
                                 field.value === null || field.value === undefined
@@ -365,16 +439,27 @@ export function ItemForm({ initialItem }: ItemFormProps) {
                       name="packUnit"
                       render={({ field }) => (
                         <FormItem>
-                          <FormLabel>Pack Size Unit *</FormLabel>
-                          <FormControl>
-                            <Input
-                              placeholder="kg / L"
-                              value={String(field.value ?? "")}
-                              onChange={(e) =>
-                                field.onChange(e.target.value || null)
-                              }
-                            />
-                          </FormControl>
+                          <FormLabel>Pack Size Unit</FormLabel>
+                          <Select
+                            value={field.value ? String(field.value) : "__NONE__"}
+                            onValueChange={(val) =>
+                              field.onChange(val === "__NONE__" ? null : val)
+                            }
+                          >
+                            <FormControl>
+                              <SelectTrigger>
+                                <SelectValue placeholder="Unit" />
+                              </SelectTrigger>
+                            </FormControl>
+                            <SelectContent>
+                              <SelectItem value="__NONE__">None</SelectItem>
+                              {ALL_ITEM_UOMS.map((u) => (
+                                <SelectItem key={u} value={u}>
+                                  {u}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
                           <FormMessage />
                         </FormItem>
                       )}
@@ -386,11 +471,12 @@ export function ItemForm({ initialItem }: ItemFormProps) {
                       name="looseEquivalent"
                       render={({ field }) => (
                         <FormItem className="sm:col-span-2">
-                          <FormLabel>Loose equivalent *</FormLabel>
+                          <FormLabel>Loose equivalent</FormLabel>
                           <FormControl>
                             <Input
                               type="number"
-                              step="any"
+                              step="0.001"
+                              min={0}
                               placeholder="e.g. 200"
                               value={
                                 field.value === null || field.value === undefined
@@ -407,7 +493,7 @@ export function ItemForm({ initialItem }: ItemFormProps) {
                             />
                           </FormControl>
                           <FormDescription>
-                            1 {String(form.watch("uom") || "pack").toLowerCase()} = how many loose L/kg?
+                            Optional — 1 {String(form.watch("uom") || "pack").toLowerCase()} = how many loose L/kg?
                           </FormDescription>
                           <FormMessage />
                         </FormItem>

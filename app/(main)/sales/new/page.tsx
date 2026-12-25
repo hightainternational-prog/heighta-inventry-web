@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -26,19 +26,19 @@ import {
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  isApiConnected,
   useCreateSale,
   useCustomers,
-  useItems,
   useLocations,
+  useStock,
 } from "@/hooks/api/useInventory";
 import { usePageTitle } from "@/hooks/usePageTitle";
-import { useInventoryStore } from "@/store/inventoryStore";
 import { validateTransactionLines } from "@/types/dto/item.dto";
-import type { TransactionLineItem } from "@/types/inventory";
+import type { Item, TransactionLineItem } from "@/types/inventory";
 
 const saleSchema = z.object({
   customerId: z.string().min(1, "Customer is required"),
-  invoiceNo: z.string().min(1, "Invoice number is required"),
+  invoiceNo: z.string().trim().min(1, "Invoice number is required"),
   date: z.string().min(1, "Date is required"),
   locationId: z.string().min(1, "Warehouse is required"),
   note: z.string().optional(),
@@ -50,15 +50,26 @@ export default function NewSalePage() {
   usePageTitle("New Sale");
 
   const router = useRouter();
-  const { data: customers = [] } = useCustomers();
-  const { data: locations = [] } = useLocations();
-  const { data: items = [] } = useItems();
-  const stock = useInventoryStore((s) => s.stock);
+
+  const { data: customers = [], isLoading: isLoadingCustomers } = useCustomers({
+    isActive: true,
+  });
+
+  const { data: locations = [], isLoading: isLoadingLocations } = useLocations({
+    isActive: true,
+  });
+
+  const { data: stock = [] } = useStock();
+
   const createSale = useCreateSale();
 
   const [rows, setRows] = useState<TransactionLineItem[]>([
     { itemId: "", qty: 1 },
   ]);
+
+  const [resolvedItemsById, setResolvedItemsById] = useState<
+    Record<string, Item>
+  >({});
 
   const form = useForm<SaleFormValues>({
     resolver: zodResolver(saleSchema),
@@ -66,12 +77,18 @@ export default function NewSalePage() {
       customerId: "",
       invoiceNo: "",
       date: new Date().toISOString().slice(0, 10),
-      locationId: locations.find((l) => l.status === "active")?.id || "",
+      locationId: "",
       note: "",
     },
   });
 
   const locationId = form.watch("locationId");
+
+  useEffect(() => {
+    if (!locationId && locations.length > 0) {
+      form.setValue("locationId", locations[0].id);
+    }
+  }, [locationId, locations, form]);
 
   const hasOverStock = rows.some((r) => {
     if (!r.itemId || !locationId) return false;
@@ -92,7 +109,8 @@ export default function NewSalePage() {
       return;
     }
 
-    const lineErr = validateTransactionLines(validRows, items);
+    const resolvedItems = Object.values(resolvedItemsById);
+    const lineErr = validateTransactionLines(validRows, resolvedItems);
 
     if (lineErr) {
       toast.error(lineErr);
@@ -100,7 +118,7 @@ export default function NewSalePage() {
       return;
     }
 
-    if (hasOverStock) {
+    if (!isApiConnected && hasOverStock) {
       toast.error("One or more items exceed available stock in this warehouse.");
 
       return;
@@ -143,16 +161,15 @@ export default function NewSalePage() {
                     <FormLabel>Customer *</FormLabel>
                     <FormControl>
                       <SearchableCombobox
-                        options={customers
-                          .filter((c) => c.status === "active")
-                          .map((c) => ({
-                            value: c.id,
-                            label: `${c.code} — ${c.name}`,
-                            sublabel: c.contactNo,
-                          }))}
+                        options={customers.map((c) => ({
+                          value: c.id,
+                          label: `${c.code} — ${c.name}`,
+                          sublabel: c.contactNo,
+                        }))}
                         value={field.value}
                         onChange={field.onChange}
                         placeholder="Select customer..."
+                        isLoading={isLoadingCustomers}
                         error={Boolean(fieldState.error)}
                       />
                     </FormControl>
@@ -168,7 +185,7 @@ export default function NewSalePage() {
                   <FormItem>
                     <FormLabel>Invoice No *</FormLabel>
                     <FormControl>
-                      <Input placeholder="e.g. SAL-2026-002" {...field} />
+                      <Input placeholder="e.g. INV-0001" {...field} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -197,16 +214,15 @@ export default function NewSalePage() {
                     <FormLabel>Warehouse *</FormLabel>
                     <FormControl>
                       <SearchableCombobox
-                        options={locations
-                          .filter((l) => l.status === "active")
-                          .map((l) => ({
-                            value: l.id,
-                            label: `${l.code} — ${l.name}`,
-                            sublabel: l.address,
-                          }))}
+                        options={locations.map((l) => ({
+                          value: l.id,
+                          label: `${l.code} — ${l.name}`,
+                          sublabel: l.address,
+                        }))}
                         value={field.value}
                         onChange={field.onChange}
                         placeholder="Select warehouse..."
+                        isLoading={isLoadingLocations}
                         error={Boolean(fieldState.error)}
                       />
                     </FormControl>
@@ -241,9 +257,9 @@ export default function NewSalePage() {
               <LineItemsEditor
                 rows={rows}
                 onChange={setRows}
-                items={items}
                 locationId={locationId}
                 checkStockWarning={true}
+                onResolvedItemsChange={setResolvedItemsById}
               />
             </CardContent>
           </Card>
@@ -254,7 +270,7 @@ export default function NewSalePage() {
             </Button>
             <Button
               type="submit"
-              disabled={createSale.isPending || hasOverStock}
+              disabled={createSale.isPending}
               className="bg-[var(--brand-primary)] text-white hover:bg-[var(--brand-primary-dark)]"
             >
               {createSale.isPending ? "Saving..." : "Save Sale"}

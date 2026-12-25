@@ -40,7 +40,7 @@ import type { Location } from "@/types/inventory";
 const locationSchema = z.object({
   code: z.string().min(1, "Warehouse code is required"),
   name: z.string().min(1, "Warehouse name is required"),
-  address: z.string().optional(),
+  address: z.string().min(1, "Address is required"),
 });
 
 type LocationFormValues = z.infer<typeof locationSchema>;
@@ -229,9 +229,9 @@ export default function LocationsSettingsPage() {
                 name="address"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Address</FormLabel>
+                    <FormLabel>Address *</FormLabel>
                     <FormControl>
-                      <Input placeholder="Optional address" {...field} />
+                      <Input placeholder="e.g. Industrial Zone, Colombo" {...field} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>

@@ -321,6 +321,7 @@ export const useInventoryStore = create<InventoryStoreState>()(
                 updated = {
                   ...item,
                   ...clean,
+                  chemicalId: clean.chemicalId ?? "",
                   id: item.id,
                   status: data.status ?? item.status,
                 };
@@ -338,6 +339,7 @@ export const useInventoryStore = create<InventoryStoreState>()(
         const created: Item = {
           id: makeId("itm"),
           ...clean,
+          chemicalId: clean.chemicalId ?? "",
           status: data.status ?? "active",
           createdAt: new Date().toISOString(),
         };

@@ -14,7 +14,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   useBrands,
   useChemicals,
-  useItems,
+  useItem,
   useLocations,
   useMovements,
   useStock,
@@ -23,22 +23,25 @@ import { usePageTitle } from "@/hooks/usePageTitle";
 
 export default function ViewItemPage() {
   const params = useParams<{ id: string }>();
-  const { data: items = [] } = useItems();
+  const { data: item, isLoading, isError } = useItem(params.id);
   const { data: chemicals = [] } = useChemicals();
   const { data: brands = [] } = useBrands();
   const { data: locations = [] } = useLocations();
   const { data: stock = [] } = useStock();
   const { data: movements = [] } = useMovements();
 
-  const item = items.find((i) => i.id === params.id);
-
   usePageTitle(item ? item.name : "Item Details");
 
-  const chemicalName = chemicals.find((c) => c.id === item?.chemicalId)?.name || "—";
+  const chemicalName =
+    item?.chemicalName ||
+    chemicals.find((c) => c.id === item?.chemicalId)?.name ||
+    "—";
 
-  const brandName = item?.brandId
-    ? brands.find((b) => b.id === item.brandId)?.name || "—"
-    : "—";
+  const brandName =
+    item?.brandName ||
+    (item?.brandId
+      ? brands.find((b) => b.id === item.brandId)?.name || "—"
+      : "—");
 
   const warehouseStock = useMemo(() => {
     if (!item) return [];
@@ -64,10 +67,21 @@ export default function ViewItemPage() {
       }));
   }, [item, locations, movements]);
 
-  if (!item) {
+  if (isLoading) {
+    return (
+      <div className="flex h-64 flex-col items-center justify-center p-6">
+        <div className="h-8 w-8 animate-spin rounded-full border-4 border-[var(--brand-primary)] border-t-transparent" />
+        <p className="mt-3 text-sm text-slate-500">Loading item details...</p>
+      </div>
+    );
+  }
+
+  if (isError || !item) {
     return (
       <div className="p-6 text-center space-y-3">
-        <p className="text-sm text-slate-600">Item not found.</p>
+        <p className="text-sm text-slate-600">
+          {isError ? "Unable to load item." : "Item not found."}
+        </p>
         <Button asChild variant="outline">
           <Link href="/items">Back to Items</Link>
         </Button>

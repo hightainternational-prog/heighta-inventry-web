@@ -32,6 +32,9 @@ interface SearchableComboboxProps {
   error?: boolean;
   onCreateNew?: (searchTerm: string) => void;
   createNewLabel?: string;
+  onSearchChange?: (search: string) => void;
+  isLoading?: boolean;
+  disableClientFilter?: boolean;
 }
 
 export function SearchableCombobox({
@@ -47,6 +50,9 @@ export function SearchableCombobox({
   error = false,
   onCreateNew,
   createNewLabel = "+ Add new",
+  onSearchChange,
+  isLoading = false,
+  disableClientFilter = false,
 }: SearchableComboboxProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -61,6 +67,8 @@ export function SearchableCombobox({
   );
 
   const filtered = useMemo(() => {
+    if (disableClientFilter) return options;
+
     const q = query.trim().toLowerCase();
 
     if (!q) return options;
@@ -70,15 +78,16 @@ export function SearchableCombobox({
 
       return hay.includes(q);
     });
-  }, [options, query]);
+  }, [options, query, disableClientFilter]);
 
   useEffect(() => {
     if (open) {
       setQuery("");
+      onSearchChange?.("");
       setHighlightedIndex(0);
       setTimeout(() => inputRef.current?.focus(), 10);
     }
-  }, [open]);
+  }, [open, onSearchChange]);
 
   useEffect(() => {
     setHighlightedIndex(0);
@@ -183,7 +192,12 @@ export function SearchableCombobox({
             ref={inputRef}
             type="text"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value;
+
+              setQuery(next);
+              onSearchChange?.(next);
+            }}
             onKeyDown={handleKeyDown}
             placeholder={searchPlaceholder}
             className="w-full bg-transparent text-sm text-[#1A2233] dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
@@ -191,7 +205,10 @@ export function SearchableCombobox({
           {query && (
             <button
               type="button"
-              onClick={() => setQuery("")}
+              onClick={() => {
+                setQuery("");
+                onSearchChange?.("");
+              }}
               className="text-slate-400 hover:text-slate-600"
             >
               <X className="h-3.5 w-3.5" />
@@ -200,7 +217,11 @@ export function SearchableCombobox({
         </div>
 
         <div id={listboxId} role="listbox" ref={listRef} className="max-h-60 overflow-y-auto p-1">
-          {filtered.length === 0 ? (
+          {isLoading ? (
+            <div className="px-3 py-4 text-center text-xs text-slate-500">
+              Searching...
+            </div>
+          ) : filtered.length === 0 ? (
             <div className="px-3 py-4 text-center text-xs text-slate-500">
               {emptyText}
             </div>

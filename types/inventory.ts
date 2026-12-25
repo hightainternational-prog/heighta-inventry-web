@@ -1,3 +1,5 @@
+import type { DocStatus, PageQuery, Uom } from "@/types/common";
+
 // =============================================
 // Heighta Chemical Inventory Domain Types
 // =============================================
@@ -35,20 +37,32 @@ export interface Chemical {
 export interface Item {
   id: string;
   code: string;
+  itemCode?: string;
   name: string;
+  itemName?: string;
   chemicalId: string;
   chemicalName?: string;
   brandId: string | null;
   brandName?: string;
-  uom: "L" | "KG" | "DRUM" | "PACK" | "UNIT" | string;
+  uom: Uom | string;
   packSize: number | null;
   packUnit: string | null;
+  packSizeUom?: Uom | null;
   isLoose: boolean;
   canConvertToLoose?: boolean;
   looseEquivalent: number | null; // e.g., 1 drum = 200 loose L/kg
   reorderLevel?: number | null;
+  isActive?: boolean;
   status: EntityStatus;
   createdAt: string;
+  updatedAt?: string;
+}
+
+export interface ItemsPageQuery extends PageQuery {
+  chemicalId?: string;
+  brandId?: string;
+  uom?: Uom;
+  isLoose?: boolean;
 }
 
 export interface Supplier {
@@ -106,29 +120,53 @@ export interface TransactionLineItem {
 export interface Purchase {
   id: string;
   invoiceNo: string;
+  invNo?: string;
   date: string;
   supplierId: string;
+  supplierCode?: string;
   supplierName?: string;
   locationId: string;
+  locationCode?: string;
   locationName?: string;
   items: TransactionLineItem[];
+  lines?: TransactionLineItem[];
+  lineCount?: number;
   note?: string;
   status: DocumentStatus;
   createdAt: string;
+  updatedAt?: string;
+}
+
+export interface PurchasesPageQuery extends PageQuery {
+  supplierId?: string;
+  locationId?: string;
+  status?: DocStatus;
 }
 
 export interface Sale {
   id: string;
   invoiceNo: string;
+  invNo?: string;
   date: string;
   customerId: string;
+  customerCode?: string;
   customerName?: string;
   locationId: string;
+  locationCode?: string;
   locationName?: string;
   items: TransactionLineItem[];
+  lines?: TransactionLineItem[];
+  lineCount?: number;
   note?: string;
   status: DocumentStatus;
   createdAt: string;
+  updatedAt?: string;
+}
+
+export interface SalesPageQuery extends PageQuery {
+  customerId?: string;
+  locationId?: string;
+  status?: DocStatus;
 }
 
 export interface Transfer {

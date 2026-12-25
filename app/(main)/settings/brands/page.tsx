@@ -38,7 +38,6 @@ import type { Brand } from "@/types/inventory";
 
 const brandSchema = z.object({
   name: z.string().min(1, "Brand name is required"),
-  description: z.string().optional(),
 });
 
 type BrandFormValues = z.infer<typeof brandSchema>;
@@ -56,18 +55,18 @@ export default function BrandsSettingsPage() {
 
   const form = useForm<BrandFormValues>({
     resolver: zodResolver(brandSchema),
-    defaultValues: { name: "", description: "" },
+    defaultValues: { name: "" },
   });
 
   const openNew = () => {
     setEditing(null);
-    form.reset({ name: "", description: "" });
+    form.reset({ name: "" });
     setModalOpen(true);
   };
 
   const openEdit = (brand: Brand) => {
     setEditing(brand);
-    form.reset({ name: brand.name, description: brand.description || "" });
+    form.reset({ name: brand.name });
     setModalOpen(true);
   };
 
@@ -75,7 +74,6 @@ export default function BrandsSettingsPage() {
     await saveBrand.mutateAsync({
       id: editing?.id,
       name: values.name,
-      description: values.description,
     });
     setModalOpen(false);
   };
@@ -85,15 +83,6 @@ export default function BrandsSettingsPage() {
       accessorKey: "name",
       header: "Brand Name",
       cell: ({ row }) => <span className="font-medium">{row.original.name}</span>,
-    },
-    {
-      accessorKey: "description",
-      header: "Description",
-      cell: ({ row }) => (
-        <span className="text-slate-600 dark:text-slate-400">
-          {row.original.description || "—"}
-        </span>
-      ),
     },
     {
       id: "actions",
@@ -173,19 +162,6 @@ export default function BrandsSettingsPage() {
                     <FormLabel>Brand Name *</FormLabel>
                     <FormControl>
                       <Input placeholder="e.g. Ponpure" {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="description"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Description</FormLabel>
-                    <FormControl>
-                      <Input placeholder="Optional description" {...field} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>

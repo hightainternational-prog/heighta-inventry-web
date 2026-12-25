@@ -15,30 +15,37 @@ import { Button } from "@/components/ui/button";
 import {
   useCancelSale,
   useCustomers,
-  useItems,
   useLocations,
-  useSales,
+  useSale,
 } from "@/hooks/api/useInventory";
 import { usePageTitle } from "@/hooks/usePageTitle";
 
 export default function ViewSalePage() {
   const params = useParams<{ id: string }>();
-  const { data: sales = [] } = useSales();
+  const { data: sale, isLoading, isError } = useSale(params.id);
   const { data: customers = [] } = useCustomers();
   const { data: locations = [] } = useLocations();
-  const { data: items = [] } = useItems();
   const cancelSale = useCancelSale();
 
   const [confirmCancel, setConfirmCancel] = useState(false);
 
-  const sale = sales.find((s) => s.id === params.id);
-
   usePageTitle(sale ? `Sale ${sale.invoiceNo}` : "Sale");
 
-  if (!sale) {
+  if (isLoading) {
+    return (
+      <div className="flex h-64 flex-col items-center justify-center p-6">
+        <div className="h-8 w-8 animate-spin rounded-full border-4 border-[var(--brand-primary)] border-t-transparent" />
+        <p className="mt-3 text-sm text-slate-500">Loading sale...</p>
+      </div>
+    );
+  }
+
+  if (isError || !sale) {
     return (
       <div className="p-6 text-center space-y-3">
-        <p className="text-sm text-slate-600">Sale record not found.</p>
+        <p className="text-sm text-slate-600">
+          {isError ? "Unable to load sale record." : "Sale record not found."}
+        </p>
         <Button asChild variant="outline">
           <Link href="/sales">Back to Sales</Link>
         </Button>
@@ -49,11 +56,27 @@ export default function ViewSalePage() {
   const customer = customers.find((c) => c.id === sale.customerId);
   const location = locations.find((l) => l.id === sale.locationId);
 
+  const customerLabel = sale.customerName
+    ? sale.customerCode
+      ? `${sale.customerCode} — ${sale.customerName}`
+      : sale.customerName
+    : customer
+      ? `${customer.code} — ${customer.name}`
+      : "—";
+
+  const locationLabel = sale.locationName
+    ? sale.locationCode
+      ? `${sale.locationCode} — ${sale.locationName}`
+      : sale.locationName
+    : location
+      ? `${location.code} — ${location.name}`
+      : "—";
+
   return (
     <div className="space-y-5 p-4 md:p-6">
       <PageHeader
         title={`Sale ${sale.invoiceNo}`}
-        description={`${customer?.name || "Customer"} • ${sale.date}`}
+        description={`${sale.customerName || customer?.name || "Customer"} • ${sale.date}`}
         backHref="/sales"
         actions={
           <>
@@ -79,8 +102,8 @@ export default function ViewSalePage() {
         documentNo={sale.invoiceNo}
         date={sale.date}
         meta={[
-          { label: "Customer", value: customer ? `${customer.code} — ${customer.name}` : "—" },
-          { label: "Warehouse", value: location ? `${location.code} — ${location.name}` : "—" },
+          { label: "Customer", value: customerLabel },
+          { label: "Warehouse", value: locationLabel },
           { label: "Status", value: sale.status.toUpperCase() },
           { label: "Customer Contact", value: customer?.contactNo || "—" },
         ]}
@@ -98,23 +121,23 @@ export default function ViewSalePage() {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200">
-            {sale.items.map((line, idx) => {
-              const item = items.find((i) => i.id === line.itemId);
-
-              return (
-                <tr key={idx}>
-                  <td className="px-3 py-2 text-xs text-slate-500 tabular-nums">
-                    {idx + 1}
-                  </td>
-                  <td className="px-3 py-2 font-mono text-xs">{item?.code || "—"}</td>
-                  <td className="px-3 py-2 font-medium">{item?.name || "—"}</td>
-                  <td className="px-3 py-2">{item?.uom || "—"}</td>
-                  <td className="px-3 py-2 text-right font-semibold tabular-nums">
-                    {line.qty.toLocaleString()}
-                  </td>
-                </tr>
-              );
-            })}
+            {sale.items.map((line, idx) => (
+              <tr key={line.id ?? idx}>
+                <td className="px-3 py-2 text-xs text-slate-500 tabular-nums">
+                  {idx + 1}
+                </td>
+                <td className="px-3 py-2 font-mono text-xs">
+                  {line.itemCode || "—"}
+                </td>
+                <td className="px-3 py-2 font-medium">
+                  {line.itemName || "—"}
+                </td>
+                <td className="px-3 py-2">{line.uom || "—"}</td>
+                <td className="px-3 py-2 text-right font-semibold tabular-nums">
+                  {line.qty.toLocaleString()}
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </PrintableDocument>

@@ -7,6 +7,7 @@ import { API_ENDPOINTS } from "@/lib/api/api-endpoints";
 import api from "@/lib/axios";
 import { queryKeys } from "@/lib/constants/queryKeys";
 import { useInventoryStore } from "@/store/inventoryStore";
+import type { Page } from "@/types/common";
 import type {
   Brand,
   Chemical,
@@ -14,15 +15,20 @@ import type {
   ConversionPreviewRequest,
   ConversionPreviewResponse,
   Customer,
+  DocumentStatus,
   EntityStatus,
   Item,
+  ItemsPageQuery,
   Location,
   Production,
   Purchase,
+  PurchasesPageQuery,
   Sale,
+  SalesPageQuery,
   StockBalance,
   StockMovement,
   Supplier,
+  TransactionLineItem,
   Transfer,
 } from "@/types/inventory";
 
@@ -32,19 +38,219 @@ export const isApiConnected = Boolean(
 
 const unwrap = <T>(payload: any): T => (payload?.data !== undefined ? payload.data : payload);
 
-export function useLocations() {
+const unwrapList = <T>(payload: any): T[] => {
+  const data = unwrap<any>(payload);
+
+  if (Array.isArray(data)) return data;
+  if (Array.isArray(data?.items)) return data.items;
+
+  return [];
+};
+
+const normalizeStatus = (row: any): EntityStatus => {
+  if (typeof row?.isActive === "boolean") {
+    return row.isActive ? "active" : "inactive";
+  }
+
+  return row?.status === "inactive" ? "inactive" : "active";
+};
+
+const normalizeLocation = (row: any): Location => ({
+  id: row.id,
+  code: row.code,
+  name: row.name,
+  address: row.address ?? "",
+  status: normalizeStatus(row),
+  createdAt: row.createdAt ?? new Date().toISOString(),
+});
+
+const normalizeSupplier = (row: any): Supplier => ({
+  id: row.id,
+  code: row.code,
+  name: row.name,
+  address: row.address ?? "",
+  contactNo: row.contactNo ?? "",
+  email: row.email ?? "",
+  status: normalizeStatus(row),
+  createdAt: row.createdAt ?? new Date().toISOString(),
+});
+
+const normalizeCustomer = (row: any): Customer => ({
+  id: row.id,
+  code: row.code,
+  name: row.name,
+  address: row.address ?? "",
+  contactNo: row.contactNo ?? "",
+  email: row.email ?? "",
+  status: normalizeStatus(row),
+  createdAt: row.createdAt ?? new Date().toISOString(),
+});
+
+const normalizeItem = (row: any): Item => {
+  const isLoose = Boolean(row.isLoose);
+  const looseEq =
+    row.looseEquivalent !== null && row.looseEquivalent !== undefined
+      ? Number(row.looseEquivalent)
+      : null;
+  const status = normalizeStatus(row);
+  const code = row.itemCode ?? row.code ?? "";
+  const name = row.itemName ?? row.name ?? "";
+  const packUnit = !isLoose ? row.packSizeUom ?? row.packUnit ?? null : null;
+
+  return {
+    id: row.id,
+    code,
+    itemCode: code,
+    name,
+    itemName: name,
+    chemicalId: row.chemicalId ?? row.chemical?.id ?? "",
+    chemicalName: row.chemicalName ?? row.chemical?.name,
+    brandId: row.brandId ?? row.brand?.id ?? null,
+    brandName: row.brandName ?? row.brand?.name,
+    uom: row.uom ?? "L",
+    packSize:
+      !isLoose && row.packSize !== null && row.packSize !== undefined
+        ? Number(row.packSize)
+        : null,
+    packUnit,
+    packSizeUom: packUnit,
+    isLoose,
+    canConvertToLoose: !isLoose && looseEq !== null && looseEq > 0,
+    looseEquivalent: !isLoose ? looseEq : null,
+    reorderLevel: row.reorderLevel ?? null,
+    isActive: typeof row?.isActive === "boolean" ? row.isActive : status === "active",
+    status,
+    createdAt: row.createdAt ?? new Date().toISOString(),
+    updatedAt: row.updatedAt,
+  };
+};
+
+const normalizeDocStatus = (status: unknown): DocumentStatus =>
+  String(status ?? "").toUpperCase() === "CANCELLED" ? "cancelled" : "active";
+
+const normalizeTransactionLine = (line: any): TransactionLineItem => ({
+  id: line.id,
+  itemId: line.itemId ?? line.item?.id ?? "",
+  itemCode: line.itemCode ?? line.item?.itemCode ?? line.item?.code,
+  itemName: line.itemName ?? line.item?.itemName ?? line.item?.name,
+  uom: line.uom ?? line.item?.uom,
+  qty: Number(line.qty ?? 0),
+  note: line.note,
+});
+
+const normalizePurchase = (row: any): Purchase => {
+  const rawLines = Array.isArray(row.lines)
+    ? row.lines
+    : Array.isArray(row.items)
+      ? row.items
+      : [];
+  const items = rawLines.map(normalizeTransactionLine);
+  const invNo = row.invNo ?? row.invoiceNo ?? "";
+
+  return {
+    id: row.id,
+    invoiceNo: invNo,
+    invNo,
+    date: typeof row.date === "string" ? row.date.slice(0, 10) : "",
+    supplierId: row.supplierId ?? row.supplier?.id ?? "",
+    supplierCode: row.supplierCode ?? row.supplier?.code,
+    supplierName: row.supplierName ?? row.supplier?.name,
+    locationId: row.locationId ?? row.location?.id ?? "",
+    locationCode: row.locationCode ?? row.location?.code,
+    locationName: row.locationName ?? row.location?.name,
+    items,
+    lines: items,
+    lineCount:
+      typeof row.lineCount === "number"
+        ? row.lineCount
+        : typeof row.linesCount === "number"
+          ? row.linesCount
+          : typeof row._count?.lines === "number"
+            ? row._count.lines
+            : items.length,
+    note: row.note ?? undefined,
+    status: normalizeDocStatus(row.status),
+    createdAt: row.createdAt ?? new Date().toISOString(),
+    updatedAt: row.updatedAt,
+  };
+};
+
+const normalizeSale = (row: any): Sale => {
+  const rawLines = Array.isArray(row.lines)
+    ? row.lines
+    : Array.isArray(row.items)
+      ? row.items
+      : [];
+  const items = rawLines.map(normalizeTransactionLine);
+  const invNo = row.invNo ?? row.invoiceNo ?? "";
+
+  return {
+    id: row.id,
+    invoiceNo: invNo,
+    invNo,
+    date: typeof row.date === "string" ? row.date.slice(0, 10) : "",
+    customerId: row.customerId ?? row.customer?.id ?? "",
+    customerCode: row.customerCode ?? row.customer?.code,
+    customerName: row.customerName ?? row.customer?.name,
+    locationId: row.locationId ?? row.location?.id ?? "",
+    locationCode: row.locationCode ?? row.location?.code,
+    locationName: row.locationName ?? row.location?.name,
+    items,
+    lines: items,
+    lineCount:
+      typeof row.lineCount === "number"
+        ? row.lineCount
+        : typeof row.linesCount === "number"
+          ? row.linesCount
+          : typeof row._count?.lines === "number"
+            ? row._count.lines
+            : items.length,
+    note: row.note ?? undefined,
+    status: normalizeDocStatus(row.status),
+    createdAt: row.createdAt ?? new Date().toISOString(),
+    updatedAt: row.updatedAt,
+  };
+};
+
+export function useLocations(filter?: { isActive?: boolean; search?: string }) {
   const storeLocations = useInventoryStore((s) => s.locations);
 
   return useQuery<Location[]>({
-    queryKey: queryKeys.locations,
+    queryKey: filter ? [...queryKeys.locations, filter] : queryKeys.locations,
     queryFn: async () => {
-      if (!isApiConnected) return storeLocations;
+      if (!isApiConnected) {
+        let list = storeLocations;
 
-      const res = await api.get(API_ENDPOINTS.locations.BASE);
+        if (filter?.isActive !== undefined) {
+          const want = filter.isActive ? "active" : "inactive";
 
-      return unwrap<Location[]>(res.data);
+          list = list.filter((l) => l.status === want);
+        }
+
+        if (filter?.search?.trim()) {
+          const q = filter.search.trim().toLowerCase();
+
+          list = list.filter(
+            (l) =>
+              l.code.toLowerCase().includes(q) ||
+              l.name.toLowerCase().includes(q)
+          );
+        }
+
+        return list;
+      }
+
+      const res = await api.get(API_ENDPOINTS.locations.BASE, {
+        params: {
+          limit: 100,
+          ...(filter?.isActive !== undefined ? { isActive: filter.isActive } : {}),
+          ...(filter?.search?.trim() ? { search: filter.search.trim() } : {}),
+        },
+      });
+
+      return unwrapList<any>(res.data).map(normalizeLocation);
     },
-    initialData: isApiConnected ? undefined : storeLocations,
+    initialData: isApiConnected || filter ? undefined : storeLocations,
   });
 }
 
@@ -56,18 +262,26 @@ export function useSaveLocation() {
     mutationFn: async (data: Omit<Location, "id" | "createdAt"> & { id?: string }) => {
       if (!isApiConnected) return saveLocation(data);
 
-      const res = data.id
-        ? await api.put(API_ENDPOINTS.locations.BY_ID(data.id), data)
-        : await api.post(API_ENDPOINTS.locations.BASE, data);
+      const body = {
+        code: data.code.trim(),
+        name: data.name.trim(),
+        address: (data.address || "").trim(),
+      };
 
-      return unwrap<Location>(res.data);
+      const res = data.id
+        ? await api.patch(API_ENDPOINTS.locations.BY_ID(data.id), body)
+        : await api.post(API_ENDPOINTS.locations.BASE, body);
+
+      return normalizeLocation(unwrap<any>(res.data));
     },
     onSuccess: (_, vars) => {
       qc.invalidateQueries({ queryKey: queryKeys.locations });
       toast.success(vars.id ? "Warehouse location updated." : "Warehouse location added.");
     },
     onError: (err: any) => {
-      toast.error(err?.response?.data?.message || err?.message || "Failed to save location.");
+      if (!isApiConnected) {
+        toast.error(err?.message || "Failed to save location.");
+      }
     },
   });
 }
@@ -84,31 +298,47 @@ export function useToggleLocationStatus() {
         return;
       }
 
-      await api.patch(API_ENDPOINTS.locations.TOGGLE(id), { status });
+      await api.patch(API_ENDPOINTS.locations.TOGGLE(id), {
+        isActive: status === "active",
+      });
     },
     onSuccess: (_, vars) => {
       qc.invalidateQueries({ queryKey: queryKeys.locations });
       toast.success(`Location ${vars.status === "active" ? "activated" : "deactivated"}.`);
     },
     onError: (err: any) => {
-      toast.error(err?.response?.data?.message || err?.message || "Failed to update location.");
+      if (!isApiConnected) {
+        toast.error(err?.message || "Failed to update location.");
+      }
     },
   });
 }
 
-export function useBrands() {
+export function useBrands(search?: string) {
   const storeBrands = useInventoryStore((s) => s.brands);
+  const trimmedSearch = search?.trim() || undefined;
 
   return useQuery<Brand[]>({
-    queryKey: queryKeys.brands,
+    queryKey: trimmedSearch ? [...queryKeys.brands, trimmedSearch] : queryKeys.brands,
     queryFn: async () => {
-      if (!isApiConnected) return storeBrands;
+      if (!isApiConnected) {
+        if (!trimmedSearch) return storeBrands;
 
-      const res = await api.get(API_ENDPOINTS.brands.BASE);
+        const q = trimmedSearch.toLowerCase();
 
-      return unwrap<Brand[]>(res.data);
+        return storeBrands.filter((b) => b.name.toLowerCase().includes(q));
+      }
+
+      const res = await api.get(API_ENDPOINTS.brands.BASE, {
+        params: {
+          limit: 100,
+          ...(trimmedSearch ? { search: trimmedSearch } : {}),
+        },
+      });
+
+      return unwrapList<Brand>(res.data);
     },
-    initialData: isApiConnected ? undefined : storeBrands,
+    initialData: isApiConnected || trimmedSearch ? undefined : storeBrands,
   });
 }
 
@@ -120,9 +350,11 @@ export function useSaveBrand() {
     mutationFn: async (data: Omit<Brand, "id" | "createdAt"> & { id?: string }) => {
       if (!isApiConnected) return saveBrand(data);
 
+      const body = { name: data.name.trim() };
+
       const res = data.id
-        ? await api.put(API_ENDPOINTS.brands.BY_ID(data.id), data)
-        : await api.post(API_ENDPOINTS.brands.BASE, data);
+        ? await api.patch(API_ENDPOINTS.brands.BY_ID(data.id), body)
+        : await api.post(API_ENDPOINTS.brands.BASE, body);
 
       return unwrap<Brand>(res.data);
     },
@@ -131,7 +363,9 @@ export function useSaveBrand() {
       toast.success(vars.id ? "Brand updated." : "Brand added.");
     },
     onError: (err: any) => {
-      toast.error(err?.response?.data?.message || err?.message || "Failed to save brand.");
+      if (!isApiConnected) {
+        toast.error(err?.message || "Failed to save brand.");
+      }
     },
   });
 }
@@ -155,24 +389,38 @@ export function useDeleteBrand() {
       toast.success("Brand deleted.");
     },
     onError: (err: any) => {
-      toast.error(err?.response?.data?.message || err?.message || "Failed to delete brand.");
+      if (!isApiConnected) {
+        toast.error(err?.message || "Failed to delete brand.");
+      }
     },
   });
 }
 
-export function useChemicals() {
+export function useChemicals(search?: string) {
   const storeChemicals = useInventoryStore((s) => s.chemicals);
+  const trimmedSearch = search?.trim() || undefined;
 
   return useQuery<Chemical[]>({
-    queryKey: queryKeys.chemicals,
+    queryKey: trimmedSearch ? [...queryKeys.chemicals, trimmedSearch] : queryKeys.chemicals,
     queryFn: async () => {
-      if (!isApiConnected) return storeChemicals;
+      if (!isApiConnected) {
+        if (!trimmedSearch) return storeChemicals;
 
-      const res = await api.get(API_ENDPOINTS.chemicals.BASE);
+        const q = trimmedSearch.toLowerCase();
 
-      return unwrap<Chemical[]>(res.data);
+        return storeChemicals.filter((c) => c.name.toLowerCase().includes(q));
+      }
+
+      const res = await api.get(API_ENDPOINTS.chemicals.BASE, {
+        params: {
+          limit: 100,
+          ...(trimmedSearch ? { search: trimmedSearch } : {}),
+        },
+      });
+
+      return unwrapList<Chemical>(res.data);
     },
-    initialData: isApiConnected ? undefined : storeChemicals,
+    initialData: isApiConnected || trimmedSearch ? undefined : storeChemicals,
   });
 }
 
@@ -184,9 +432,11 @@ export function useSaveChemical() {
     mutationFn: async (data: Omit<Chemical, "id" | "createdAt"> & { id?: string }) => {
       if (!isApiConnected) return saveChemical(data);
 
+      const body = { name: data.name.trim() };
+
       const res = data.id
-        ? await api.put(API_ENDPOINTS.chemicals.BY_ID(data.id), data)
-        : await api.post(API_ENDPOINTS.chemicals.BASE, data);
+        ? await api.patch(API_ENDPOINTS.chemicals.BY_ID(data.id), body)
+        : await api.post(API_ENDPOINTS.chemicals.BASE, body);
 
       return unwrap<Chemical>(res.data);
     },
@@ -195,7 +445,9 @@ export function useSaveChemical() {
       toast.success(vars.id ? "Chemical updated." : "Chemical added.");
     },
     onError: (err: any) => {
-      toast.error(err?.response?.data?.message || err?.message || "Failed to save chemical.");
+      if (!isApiConnected) {
+        toast.error(err?.message || "Failed to save chemical.");
+      }
     },
   });
 }
@@ -219,7 +471,9 @@ export function useDeleteChemical() {
       toast.success("Chemical deleted.");
     },
     onError: (err: any) => {
-      toast.error(err?.response?.data?.message || err?.message || "Failed to delete chemical.");
+      if (!isApiConnected) {
+        toast.error(err?.message || "Failed to delete chemical.");
+      }
     },
   });
 }
@@ -232,11 +486,138 @@ export function useItems() {
     queryFn: async () => {
       if (!isApiConnected) return storeItems;
 
-      const res = await api.get(API_ENDPOINTS.items.BASE);
+      const res = await api.get(API_ENDPOINTS.items.BASE, {
+        params: { limit: 100 },
+      });
 
-      return unwrap<Item[]>(res.data);
+      return unwrapList<any>(res.data).map(normalizeItem);
     },
     initialData: isApiConnected ? undefined : storeItems,
+  });
+}
+
+export function useItemsPage(query: ItemsPageQuery, enabled = true) {
+  const storeItems = useInventoryStore((s) => s.items);
+
+  return useQuery<Page<Item>>({
+    queryKey: [...queryKeys.items, "page", query],
+    enabled,
+    queryFn: async () => {
+      if (!isApiConnected) {
+        let list = [...storeItems];
+
+        if (query.isActive !== undefined) {
+          const wantStatus = query.isActive ? "active" : "inactive";
+
+          list = list.filter((i) => i.status === wantStatus);
+        }
+
+        if (query.chemicalId) {
+          list = list.filter((i) => i.chemicalId === query.chemicalId);
+        }
+
+        if (query.brandId) {
+          list = list.filter((i) => i.brandId === query.brandId);
+        }
+
+        if (query.uom) {
+          list = list.filter(
+            (i) => i.uom.toUpperCase() === query.uom!.toUpperCase()
+          );
+        }
+
+        if (query.isLoose !== undefined) {
+          list = list.filter((i) => i.isLoose === query.isLoose);
+        }
+
+        if (query.search) {
+          const q = query.search.toLowerCase();
+
+          list = list.filter(
+            (i) =>
+              i.code.toLowerCase().includes(q) ||
+              i.name.toLowerCase().includes(q)
+          );
+        }
+
+        const sortBy = query.sortBy ?? "itemCode";
+        const dir = query.sortOrder === "desc" ? -1 : 1;
+
+        list.sort((a, b) => {
+          const getVal = (item: Item) => {
+            if (sortBy === "itemCode") return item.code;
+            if (sortBy === "itemName") return item.name;
+            if (sortBy === "uom") return item.uom;
+            if (sortBy === "createdAt") return item.createdAt;
+
+            return item.code;
+          };
+
+          return String(getVal(a)).localeCompare(String(getVal(b))) * dir;
+        });
+
+        const page = query.page ?? 1;
+        const limit = query.limit ?? 20;
+        const total = list.length;
+        const totalPages = Math.max(1, Math.ceil(total / limit));
+        const items = list.slice((page - 1) * limit, page * limit);
+
+        return { items, total, page, limit, totalPages };
+      }
+
+      const params: Record<string, string | number | boolean> = {
+        page: query.page ?? 1,
+        limit: query.limit ?? 20,
+      };
+
+      if (query.search) params.search = query.search;
+      if (query.sortBy) {
+        params.sortBy = query.sortBy;
+        params.sortOrder = query.sortOrder ?? "asc";
+      }
+
+      if (query.isActive !== undefined) params.isActive = query.isActive;
+      if (query.chemicalId) params.chemicalId = query.chemicalId;
+      if (query.brandId) params.brandId = query.brandId;
+      if (query.uom) params.uom = query.uom;
+      if (query.isLoose !== undefined) params.isLoose = query.isLoose;
+
+      const res = await api.get(API_ENDPOINTS.items.BASE, { params });
+      const data = unwrap<Page<any>>(res.data);
+      const rawItems = Array.isArray(data?.items)
+        ? data.items
+        : Array.isArray(data)
+          ? data
+          : [];
+
+      return {
+        items: rawItems.map(normalizeItem),
+        total: data?.total ?? rawItems.length,
+        page: data?.page ?? (query.page ?? 1),
+        limit: data?.limit ?? (query.limit ?? 20),
+        totalPages: data?.totalPages ?? 1,
+      };
+    },
+  });
+}
+
+export function useItem(id?: string) {
+  const storeItems = useInventoryStore((s) => s.items);
+
+  return useQuery<Item | null>({
+    queryKey: queryKeys.itemDetail(id ?? ""),
+    enabled: Boolean(id),
+    queryFn: async () => {
+      if (!id) return null;
+
+      if (!isApiConnected) {
+        return storeItems.find((i) => i.id === id) ?? null;
+      }
+
+      const res = await api.get(API_ENDPOINTS.items.BY_ID(id));
+
+      return normalizeItem(unwrap<any>(res.data));
+    },
   });
 }
 
@@ -248,18 +629,42 @@ export function useSaveItem() {
     mutationFn: async (data: Omit<Item, "id" | "createdAt"> & { id?: string }) => {
       if (!isApiConnected) return saveItem(data);
 
-      const res = data.id
-        ? await api.put(API_ENDPOINTS.items.BY_ID(data.id), data)
-        : await api.post(API_ENDPOINTS.items.BASE, data);
+      const isLoose = Boolean(data.isLoose);
 
-      return unwrap<Item>(res.data);
+      const body = {
+        itemCode: data.code.trim(),
+        itemName: data.name.trim(),
+        chemicalId: data.chemicalId || null,
+        brandId: data.brandId || null,
+        uom: data.uom.toUpperCase(),
+        packSize: isLoose || data.packSize === null ? null : String(data.packSize),
+        packSizeUom: isLoose || !data.packUnit ? null : data.packUnit.toUpperCase(),
+        isLoose,
+        looseEquivalent:
+          isLoose ||
+          data.looseEquivalent === null ||
+          data.looseEquivalent === undefined
+            ? null
+            : String(data.looseEquivalent),
+      };
+
+      const res = data.id
+        ? await api.patch(API_ENDPOINTS.items.BY_ID(data.id), body)
+        : await api.post(API_ENDPOINTS.items.BASE, body);
+
+      return normalizeItem(unwrap<any>(res.data));
     },
     onSuccess: (_, vars) => {
       qc.invalidateQueries({ queryKey: queryKeys.items });
+      if (vars.id) {
+        qc.invalidateQueries({ queryKey: queryKeys.itemDetail(vars.id) });
+      }
       toast.success(vars.id ? "Item updated." : "Item created.");
     },
     onError: (err: any) => {
-      toast.error(err?.response?.data?.message || err?.message || "Failed to save item.");
+      if (!isApiConnected) {
+        toast.error(err?.message || "Failed to save item.");
+      }
     },
   });
 }
@@ -276,31 +681,62 @@ export function useToggleItemStatus() {
         return;
       }
 
-      await api.patch(API_ENDPOINTS.items.TOGGLE(id), { status });
+      await api.patch(API_ENDPOINTS.items.TOGGLE(id), {
+        isActive: status === "active",
+      });
     },
     onSuccess: (_, vars) => {
       qc.invalidateQueries({ queryKey: queryKeys.items });
+      qc.invalidateQueries({ queryKey: queryKeys.itemDetail(vars.id) });
       toast.success(`Item ${vars.status === "active" ? "activated" : "deactivated"}.`);
     },
     onError: (err: any) => {
-      toast.error(err?.response?.data?.message || err?.message || "Failed to update item status.");
+      if (!isApiConnected) {
+        toast.error(err?.message || "Failed to update item status.");
+      }
     },
   });
 }
 
-export function useSuppliers() {
+export function useSuppliers(filter?: { isActive?: boolean; search?: string }) {
   const storeSuppliers = useInventoryStore((s) => s.suppliers);
 
   return useQuery<Supplier[]>({
-    queryKey: queryKeys.suppliers,
+    queryKey: filter ? [...queryKeys.suppliers, filter] : queryKeys.suppliers,
     queryFn: async () => {
-      if (!isApiConnected) return storeSuppliers;
+      if (!isApiConnected) {
+        let list = storeSuppliers;
 
-      const res = await api.get(API_ENDPOINTS.suppliers.BASE);
+        if (filter?.isActive !== undefined) {
+          const want = filter.isActive ? "active" : "inactive";
 
-      return unwrap<Supplier[]>(res.data);
+          list = list.filter((s) => s.status === want);
+        }
+
+        if (filter?.search?.trim()) {
+          const q = filter.search.trim().toLowerCase();
+
+          list = list.filter(
+            (s) =>
+              s.code.toLowerCase().includes(q) ||
+              s.name.toLowerCase().includes(q)
+          );
+        }
+
+        return list;
+      }
+
+      const res = await api.get(API_ENDPOINTS.suppliers.BASE, {
+        params: {
+          limit: 100,
+          ...(filter?.isActive !== undefined ? { isActive: filter.isActive } : {}),
+          ...(filter?.search?.trim() ? { search: filter.search.trim() } : {}),
+        },
+      });
+
+      return unwrapList<any>(res.data).map(normalizeSupplier);
     },
-    initialData: isApiConnected ? undefined : storeSuppliers,
+    initialData: isApiConnected || filter ? undefined : storeSuppliers,
   });
 }
 
@@ -312,18 +748,30 @@ export function useSaveSupplier() {
     mutationFn: async (data: Omit<Supplier, "id" | "createdAt"> & { id?: string }) => {
       if (!isApiConnected) return saveSupplier(data);
 
-      const res = data.id
-        ? await api.put(API_ENDPOINTS.suppliers.BY_ID(data.id), data)
-        : await api.post(API_ENDPOINTS.suppliers.BASE, data);
+      const trimmedEmail = data.email?.trim();
 
-      return unwrap<Supplier>(res.data);
+      const body = {
+        code: data.code.trim(),
+        name: data.name.trim(),
+        address: data.address.trim(),
+        contactNo: data.contactNo.trim(),
+        email: trimmedEmail || null,
+      };
+
+      const res = data.id
+        ? await api.patch(API_ENDPOINTS.suppliers.BY_ID(data.id), body)
+        : await api.post(API_ENDPOINTS.suppliers.BASE, body);
+
+      return normalizeSupplier(unwrap<any>(res.data));
     },
     onSuccess: (_, vars) => {
       qc.invalidateQueries({ queryKey: queryKeys.suppliers });
       toast.success(vars.id ? "Supplier updated." : "Supplier added.");
     },
     onError: (err: any) => {
-      toast.error(err?.response?.data?.message || err?.message || "Failed to save supplier.");
+      if (!isApiConnected) {
+        toast.error(err?.message || "Failed to save supplier.");
+      }
     },
   });
 }
@@ -340,31 +788,61 @@ export function useToggleSupplierStatus() {
         return;
       }
 
-      await api.patch(API_ENDPOINTS.suppliers.TOGGLE(id), { status });
+      await api.patch(API_ENDPOINTS.suppliers.TOGGLE(id), {
+        isActive: status === "active",
+      });
     },
     onSuccess: (_, vars) => {
       qc.invalidateQueries({ queryKey: queryKeys.suppliers });
       toast.success(`Supplier ${vars.status === "active" ? "activated" : "deactivated"}.`);
     },
     onError: (err: any) => {
-      toast.error(err?.response?.data?.message || err?.message || "Failed to update supplier.");
+      if (!isApiConnected) {
+        toast.error(err?.message || "Failed to update supplier.");
+      }
     },
   });
 }
 
-export function useCustomers() {
+export function useCustomers(filter?: { isActive?: boolean; search?: string }) {
   const storeCustomers = useInventoryStore((s) => s.customers);
 
   return useQuery<Customer[]>({
-    queryKey: queryKeys.customers,
+    queryKey: filter ? [...queryKeys.customers, filter] : queryKeys.customers,
     queryFn: async () => {
-      if (!isApiConnected) return storeCustomers;
+      if (!isApiConnected) {
+        let list = storeCustomers;
 
-      const res = await api.get(API_ENDPOINTS.customers.BASE);
+        if (filter?.isActive !== undefined) {
+          const want = filter.isActive ? "active" : "inactive";
 
-      return unwrap<Customer[]>(res.data);
+          list = list.filter((c) => c.status === want);
+        }
+
+        if (filter?.search?.trim()) {
+          const q = filter.search.trim().toLowerCase();
+
+          list = list.filter(
+            (c) =>
+              c.code.toLowerCase().includes(q) ||
+              c.name.toLowerCase().includes(q)
+          );
+        }
+
+        return list;
+      }
+
+      const res = await api.get(API_ENDPOINTS.customers.BASE, {
+        params: {
+          limit: 100,
+          ...(filter?.isActive !== undefined ? { isActive: filter.isActive } : {}),
+          ...(filter?.search?.trim() ? { search: filter.search.trim() } : {}),
+        },
+      });
+
+      return unwrapList<any>(res.data).map(normalizeCustomer);
     },
-    initialData: isApiConnected ? undefined : storeCustomers,
+    initialData: isApiConnected || filter ? undefined : storeCustomers,
   });
 }
 
@@ -376,18 +854,30 @@ export function useSaveCustomer() {
     mutationFn: async (data: Omit<Customer, "id" | "createdAt"> & { id?: string }) => {
       if (!isApiConnected) return saveCustomer(data);
 
-      const res = data.id
-        ? await api.put(API_ENDPOINTS.customers.BY_ID(data.id), data)
-        : await api.post(API_ENDPOINTS.customers.BASE, data);
+      const trimmedEmail = data.email?.trim();
 
-      return unwrap<Customer>(res.data);
+      const body = {
+        code: data.code.trim(),
+        name: data.name.trim(),
+        address: data.address.trim(),
+        contactNo: data.contactNo.trim(),
+        email: trimmedEmail || null,
+      };
+
+      const res = data.id
+        ? await api.patch(API_ENDPOINTS.customers.BY_ID(data.id), body)
+        : await api.post(API_ENDPOINTS.customers.BASE, body);
+
+      return normalizeCustomer(unwrap<any>(res.data));
     },
     onSuccess: (_, vars) => {
       qc.invalidateQueries({ queryKey: queryKeys.customers });
       toast.success(vars.id ? "Customer updated." : "Customer added.");
     },
     onError: (err: any) => {
-      toast.error(err?.response?.data?.message || err?.message || "Failed to save customer.");
+      if (!isApiConnected) {
+        toast.error(err?.message || "Failed to save customer.");
+      }
     },
   });
 }
@@ -404,14 +894,18 @@ export function useToggleCustomerStatus() {
         return;
       }
 
-      await api.patch(API_ENDPOINTS.customers.TOGGLE(id), { status });
+      await api.patch(API_ENDPOINTS.customers.TOGGLE(id), {
+        isActive: status === "active",
+      });
     },
     onSuccess: (_, vars) => {
       qc.invalidateQueries({ queryKey: queryKeys.customers });
       toast.success(`Customer ${vars.status === "active" ? "activated" : "deactivated"}.`);
     },
     onError: (err: any) => {
-      toast.error(err?.response?.data?.message || err?.message || "Failed to update customer.");
+      if (!isApiConnected) {
+        toast.error(err?.message || "Failed to update customer.");
+      }
     },
   });
 }
@@ -426,7 +920,7 @@ export function useStock() {
 
       const res = await api.get(API_ENDPOINTS.stock.BASE);
 
-      return unwrap<StockBalance[]>(res.data);
+      return unwrapList<StockBalance>(res.data);
     },
     initialData: isApiConnected ? undefined : storeStock,
   });
@@ -442,7 +936,7 @@ export function useMovements() {
 
       const res = await api.get(API_ENDPOINTS.stock.MOVEMENTS);
 
-      return unwrap<StockMovement[]>(res.data);
+      return unwrapList<StockMovement>(res.data);
     },
     initialData: isApiConnected ? undefined : storeMovements,
   });
@@ -456,11 +950,137 @@ export function usePurchases() {
     queryFn: async () => {
       if (!isApiConnected) return storePurchases;
 
-      const res = await api.get(API_ENDPOINTS.purchases.BASE);
+      const res = await api.get(API_ENDPOINTS.purchases.BASE, {
+        params: { limit: 100 },
+      });
 
-      return unwrap<Purchase[]>(res.data);
+      return unwrapList<any>(res.data).map(normalizePurchase);
     },
     initialData: isApiConnected ? undefined : storePurchases,
+  });
+}
+
+export function usePurchasesPage(query: PurchasesPageQuery, enabled = true) {
+  const storePurchases = useInventoryStore((s) => s.purchases);
+  const storeSuppliers = useInventoryStore((s) => s.suppliers);
+
+  return useQuery<Page<Purchase>>({
+    queryKey: [...queryKeys.purchases, "page", query],
+    enabled,
+    queryFn: async () => {
+      if (!isApiConnected) {
+        const supMap = new Map(storeSuppliers.map((s) => [s.id, s.name]));
+        let list = [...storePurchases];
+
+        if (query.status) {
+          const want = query.status === "CANCELLED" ? "cancelled" : "active";
+
+          list = list.filter((p) => p.status === want);
+        }
+
+        if (query.supplierId) {
+          list = list.filter((p) => p.supplierId === query.supplierId);
+        }
+
+        if (query.locationId) {
+          list = list.filter((p) => p.locationId === query.locationId);
+        }
+
+        if (query.from) {
+          list = list.filter((p) => p.date >= query.from!);
+        }
+
+        if (query.to) {
+          list = list.filter((p) => p.date <= query.to!);
+        }
+
+        if (query.search) {
+          const q = query.search.toLowerCase();
+
+          list = list.filter((p) => {
+            const supName = (p.supplierName || supMap.get(p.supplierId) || "").toLowerCase();
+
+            return p.invoiceNo.toLowerCase().includes(q) || supName.includes(q);
+          });
+        }
+
+        const sortBy = query.sortBy ?? "createdAt";
+        const dir = query.sortOrder === "asc" ? 1 : -1;
+
+        list.sort((a, b) => {
+          const getVal = (p: Purchase) => {
+            if (sortBy === "invNo") return p.invoiceNo;
+            if (sortBy === "date") return p.date;
+            if (sortBy === "status") return p.status;
+
+            return p.createdAt;
+          };
+
+          return String(getVal(a)).localeCompare(String(getVal(b))) * dir;
+        });
+
+        const page = query.page ?? 1;
+        const limit = query.limit ?? 20;
+        const total = list.length;
+        const totalPages = Math.max(1, Math.ceil(total / limit));
+        const items = list.slice((page - 1) * limit, page * limit);
+
+        return { items, total, page, limit, totalPages };
+      }
+
+      const params: Record<string, string | number> = {
+        page: query.page ?? 1,
+        limit: query.limit ?? 20,
+      };
+
+      if (query.search) params.search = query.search;
+      if (query.sortBy) {
+        params.sortBy = query.sortBy;
+        params.sortOrder = query.sortOrder ?? "desc";
+      }
+
+      if (query.from) params.from = query.from;
+      if (query.to) params.to = query.to;
+      if (query.supplierId) params.supplierId = query.supplierId;
+      if (query.locationId) params.locationId = query.locationId;
+      if (query.status) params.status = query.status;
+
+      const res = await api.get(API_ENDPOINTS.purchases.BASE, { params });
+      const data = unwrap<Page<any>>(res.data);
+      const rawItems = Array.isArray(data?.items)
+        ? data.items
+        : Array.isArray(data)
+          ? data
+          : [];
+
+      return {
+        items: rawItems.map(normalizePurchase),
+        total: data?.total ?? rawItems.length,
+        page: data?.page ?? (query.page ?? 1),
+        limit: data?.limit ?? (query.limit ?? 20),
+        totalPages: data?.totalPages ?? 1,
+      };
+    },
+  });
+}
+
+export function usePurchase(id?: string) {
+  const storePurchases = useInventoryStore((s) => s.purchases);
+
+  return useQuery<Purchase | null>({
+    queryKey: queryKeys.purchaseDetail(id ?? ""),
+    enabled: Boolean(id),
+    queryFn: async () => {
+      if (!id) return null;
+
+      if (!isApiConnected) {
+        return storePurchases.find((p) => p.id === id) ?? null;
+      }
+
+      const res = await api.get(API_ENDPOINTS.purchases.BY_ID(id));
+
+      return normalizePurchase(unwrap<any>(res.data));
+    },
   });
 }
 
@@ -472,18 +1092,35 @@ export function useCreatePurchase() {
     mutationFn: async (data: Omit<Purchase, "id" | "status" | "createdAt">) => {
       if (!isApiConnected) return createPurchase(data);
 
-      const res = await api.post(API_ENDPOINTS.purchases.BASE, data);
+      const trimmedNote = data.note?.trim();
 
-      return unwrap<Purchase>(res.data);
+      const body = {
+        supplierId: data.supplierId,
+        locationId: data.locationId,
+        invNo: data.invoiceNo.trim(),
+        date: data.date,
+        ...(trimmedNote ? { note: trimmedNote } : {}),
+        lines: data.items.map((line) => ({
+          itemId: line.itemId,
+          qty: String(line.qty),
+        })),
+      };
+
+      const res = await api.post(API_ENDPOINTS.purchases.BASE, body);
+
+      return normalizePurchase(unwrap<any>(res.data));
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.purchases });
       qc.invalidateQueries({ queryKey: queryKeys.stock });
       qc.invalidateQueries({ queryKey: queryKeys.movements });
+      qc.invalidateQueries({ queryKey: queryKeys.dashboard });
       toast.success("Purchase recorded and stock updated.");
     },
     onError: (err: any) => {
-      toast.error(err?.response?.data?.message || err?.message || "Failed to record purchase.");
+      if (!isApiConnected) {
+        toast.error(err?.message || "Failed to record purchase.");
+      }
     },
   });
 }
@@ -502,14 +1139,18 @@ export function useCancelPurchase() {
 
       await api.post(API_ENDPOINTS.purchases.CANCEL(id));
     },
-    onSuccess: () => {
+    onSuccess: (_, id) => {
       qc.invalidateQueries({ queryKey: queryKeys.purchases });
+      qc.invalidateQueries({ queryKey: queryKeys.purchaseDetail(id) });
       qc.invalidateQueries({ queryKey: queryKeys.stock });
       qc.invalidateQueries({ queryKey: queryKeys.movements });
+      qc.invalidateQueries({ queryKey: queryKeys.dashboard });
       toast.success("Purchase cancelled and stock reversed.");
     },
     onError: (err: any) => {
-      toast.error(err?.response?.data?.message || err?.message || "Cannot cancel purchase.");
+      if (!isApiConnected) {
+        toast.error(err?.message || "Cannot cancel purchase.");
+      }
     },
   });
 }
@@ -522,11 +1163,137 @@ export function useSales() {
     queryFn: async () => {
       if (!isApiConnected) return storeSales;
 
-      const res = await api.get(API_ENDPOINTS.sales.BASE);
+      const res = await api.get(API_ENDPOINTS.sales.BASE, {
+        params: { limit: 100 },
+      });
 
-      return unwrap<Sale[]>(res.data);
+      return unwrapList<any>(res.data).map(normalizeSale);
     },
     initialData: isApiConnected ? undefined : storeSales,
+  });
+}
+
+export function useSalesPage(query: SalesPageQuery, enabled = true) {
+  const storeSales = useInventoryStore((s) => s.sales);
+  const storeCustomers = useInventoryStore((s) => s.customers);
+
+  return useQuery<Page<Sale>>({
+    queryKey: [...queryKeys.sales, "page", query],
+    enabled,
+    queryFn: async () => {
+      if (!isApiConnected) {
+        const cusMap = new Map(storeCustomers.map((c) => [c.id, c.name]));
+        let list = [...storeSales];
+
+        if (query.status) {
+          const want = query.status === "CANCELLED" ? "cancelled" : "active";
+
+          list = list.filter((s) => s.status === want);
+        }
+
+        if (query.customerId) {
+          list = list.filter((s) => s.customerId === query.customerId);
+        }
+
+        if (query.locationId) {
+          list = list.filter((s) => s.locationId === query.locationId);
+        }
+
+        if (query.from) {
+          list = list.filter((s) => s.date >= query.from!);
+        }
+
+        if (query.to) {
+          list = list.filter((s) => s.date <= query.to!);
+        }
+
+        if (query.search) {
+          const q = query.search.toLowerCase();
+
+          list = list.filter((s) => {
+            const cusName = (s.customerName || cusMap.get(s.customerId) || "").toLowerCase();
+
+            return s.invoiceNo.toLowerCase().includes(q) || cusName.includes(q);
+          });
+        }
+
+        const sortBy = query.sortBy ?? "createdAt";
+        const dir = query.sortOrder === "asc" ? 1 : -1;
+
+        list.sort((a, b) => {
+          const getVal = (s: Sale) => {
+            if (sortBy === "invNo") return s.invoiceNo;
+            if (sortBy === "date") return s.date;
+            if (sortBy === "status") return s.status;
+
+            return s.createdAt;
+          };
+
+          return String(getVal(a)).localeCompare(String(getVal(b))) * dir;
+        });
+
+        const page = query.page ?? 1;
+        const limit = query.limit ?? 20;
+        const total = list.length;
+        const totalPages = Math.max(1, Math.ceil(total / limit));
+        const items = list.slice((page - 1) * limit, page * limit);
+
+        return { items, total, page, limit, totalPages };
+      }
+
+      const params: Record<string, string | number> = {
+        page: query.page ?? 1,
+        limit: query.limit ?? 20,
+      };
+
+      if (query.search) params.search = query.search;
+      if (query.sortBy) {
+        params.sortBy = query.sortBy;
+        params.sortOrder = query.sortOrder ?? "desc";
+      }
+
+      if (query.from) params.from = query.from;
+      if (query.to) params.to = query.to;
+      if (query.customerId) params.customerId = query.customerId;
+      if (query.locationId) params.locationId = query.locationId;
+      if (query.status) params.status = query.status;
+
+      const res = await api.get(API_ENDPOINTS.sales.BASE, { params });
+      const data = unwrap<Page<any>>(res.data);
+      const rawItems = Array.isArray(data?.items)
+        ? data.items
+        : Array.isArray(data)
+          ? data
+          : [];
+
+      return {
+        items: rawItems.map(normalizeSale),
+        total: data?.total ?? rawItems.length,
+        page: data?.page ?? (query.page ?? 1),
+        limit: data?.limit ?? (query.limit ?? 20),
+        totalPages: data?.totalPages ?? 1,
+      };
+    },
+  });
+}
+
+export function useSale(id?: string) {
+  const storeSales = useInventoryStore((s) => s.sales);
+
+  return useQuery<Sale | null>({
+    queryKey: queryKeys.saleDetail(id ?? ""),
+    enabled: Boolean(id),
+    queryFn: async () => {
+      if (!id) return null;
+
+      if (!isApiConnected) {
+        return storeSales.find((s) => s.id === id) ?? null;
+      }
+
+      const res = await api.get(API_ENDPOINTS.sales.BY_ID(id));
+
+      return normalizeSale(unwrap<any>(res.data));
+    },
   });
 }
 
@@ -538,18 +1305,35 @@ export function useCreateSale() {
     mutationFn: async (data: Omit<Sale, "id" | "status" | "createdAt">) => {
       if (!isApiConnected) return createSale(data);
 
-      const res = await api.post(API_ENDPOINTS.sales.BASE, data);
+      const trimmedNote = data.note?.trim();
 
-      return unwrap<Sale>(res.data);
+      const body = {
+        customerId: data.customerId,
+        locationId: data.locationId,
+        invNo: data.invoiceNo.trim(),
+        date: data.date,
+        ...(trimmedNote ? { note: trimmedNote } : {}),
+        lines: data.items.map((line) => ({
+          itemId: line.itemId,
+          qty: String(line.qty),
+        })),
+      };
+
+      const res = await api.post(API_ENDPOINTS.sales.BASE, body);
+
+      return normalizeSale(unwrap<any>(res.data));
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.sales });
       qc.invalidateQueries({ queryKey: queryKeys.stock });
       qc.invalidateQueries({ queryKey: queryKeys.movements });
+      qc.invalidateQueries({ queryKey: queryKeys.dashboard });
       toast.success("Sale recorded and stock deducted.");
     },
     onError: (err: any) => {
-      toast.error(err?.response?.data?.message || err?.message || "Failed to record sale.");
+      if (!isApiConnected) {
+        toast.error(err?.message || "Failed to record sale.");
+      }
     },
   });
 }
@@ -568,14 +1352,18 @@ export function useCancelSale() {
 
       await api.post(API_ENDPOINTS.sales.CANCEL(id));
     },
-    onSuccess: () => {
+    onSuccess: (_, id) => {
       qc.invalidateQueries({ queryKey: queryKeys.sales });
+      qc.invalidateQueries({ queryKey: queryKeys.saleDetail(id) });
       qc.invalidateQueries({ queryKey: queryKeys.stock });
       qc.invalidateQueries({ queryKey: queryKeys.movements });
+      qc.invalidateQueries({ queryKey: queryKeys.dashboard });
       toast.success("Sale cancelled and stock restored.");
     },
     onError: (err: any) => {
-      toast.error(err?.response?.data?.message || err?.message || "Cannot cancel sale.");
+      if (!isApiConnected) {
+        toast.error(err?.message || "Cannot cancel sale.");
+      }
     },
   });
 }

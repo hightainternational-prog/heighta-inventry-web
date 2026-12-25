@@ -42,9 +42,17 @@ const optionalString = z.preprocess((val) => {
 
 export const itemDtoSchema = z
   .object({
-    code: z.string().trim().min(1, "Item code is required"),
-    name: z.string().trim().min(1, "Item name is required"),
-    chemicalId: z.string().trim().min(1, "Chemical is required"),
+    code: z
+      .string()
+      .trim()
+      .min(1, "Item code is required")
+      .max(50, "Item code must be at most 50 characters"),
+    name: z
+      .string()
+      .trim()
+      .min(1, "Item name is required")
+      .max(200, "Item name must be at most 200 characters"),
+    chemicalId: optionalString.optional().default(null),
     isLoose: z.boolean(),
     uom: z.string().trim().min(1, "UOM is required"),
     brandId: optionalString.optional().default(null),
@@ -85,7 +93,7 @@ export const itemDtoSchema = z
       if (data.looseEquivalent !== null) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          message: "Loose equivalent must be null for loose items",
+          message: "Loose equivalent is not allowed for loose items",
           path: ["looseEquivalent"],
         });
       }
@@ -98,28 +106,66 @@ export const itemDtoSchema = z
         });
       }
 
-      if (!data.brandId) {
+      const hasPackSize = data.packSize !== null;
+      const hasPackUnit = Boolean(data.packUnit);
+
+      if (hasPackSize && !hasPackUnit) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          message: "Brand is required for packed items",
-          path: ["brandId"],
+          message: "Pack size unit is required when pack size is provided",
+          path: ["packUnit"],
         });
       }
 
-      if (data.packSize === null || data.packSize <= 0) {
+      if (!hasPackSize && hasPackUnit) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          message: "Pack size is required and must be greater than 0",
+          message: "Pack size is required when pack size unit is provided",
           path: ["packSize"],
         });
       }
 
-      if (!data.packUnit) {
+      if (data.packSize !== null) {
+        if (data.packSize <= 0) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "Pack size must be greater than 0",
+            path: ["packSize"],
+          });
+        } else if (countDecimalPlaces(data.packSize) > 3) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "Pack size allows at most 3 decimal places",
+            path: ["packSize"],
+          });
+        }
+      }
+
+      if (
+        data.packUnit &&
+        !(ALL_ITEM_UOMS as readonly string[]).includes(data.packUnit.toUpperCase())
+      ) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          message: "Pack size unit is required for packed items",
+          message: "Pack size unit must be a valid UOM (KG, L, UNIT, PACK, DRUM)",
           path: ["packUnit"],
         });
+      }
+
+      if (data.looseEquivalent !== null) {
+        if (data.looseEquivalent <= 0) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "Loose equivalent must be greater than 0",
+            path: ["looseEquivalent"],
+          });
+        } else if (countDecimalPlaces(data.looseEquivalent) > 3) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "Loose equivalent allows at most 3 decimal places",
+            path: ["looseEquivalent"],
+          });
+        }
       }
 
       if (

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -27,17 +27,16 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
   useCreatePurchase,
-  useItems,
   useLocations,
   useSuppliers,
 } from "@/hooks/api/useInventory";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { validateTransactionLines } from "@/types/dto/item.dto";
-import type { TransactionLineItem } from "@/types/inventory";
+import type { Item, TransactionLineItem } from "@/types/inventory";
 
 const purchaseSchema = z.object({
   supplierId: z.string().min(1, "Supplier is required"),
-  invoiceNo: z.string().min(1, "Invoice number is required"),
+  invoiceNo: z.string().trim().min(1, "Invoice number is required"),
   date: z.string().min(1, "Date is required"),
   locationId: z.string().min(1, "Warehouse is required"),
   note: z.string().optional(),
@@ -49,14 +48,24 @@ export default function NewPurchasePage() {
   usePageTitle("New Purchase");
 
   const router = useRouter();
-  const { data: suppliers = [] } = useSuppliers();
-  const { data: locations = [] } = useLocations();
-  const { data: items = [] } = useItems();
+
+  const { data: suppliers = [], isLoading: isLoadingSuppliers } = useSuppliers({
+    isActive: true,
+  });
+
+  const { data: locations = [], isLoading: isLoadingLocations } = useLocations({
+    isActive: true,
+  });
+
   const createPurchase = useCreatePurchase();
 
   const [rows, setRows] = useState<TransactionLineItem[]>([
     { itemId: "", qty: 1 },
   ]);
+
+  const [resolvedItemsById, setResolvedItemsById] = useState<
+    Record<string, Item>
+  >({});
 
   const form = useForm<PurchaseFormValues>({
     resolver: zodResolver(purchaseSchema),
@@ -64,12 +73,18 @@ export default function NewPurchasePage() {
       supplierId: "",
       invoiceNo: "",
       date: new Date().toISOString().slice(0, 10),
-      locationId: locations.find((l) => l.status === "active")?.id || "",
+      locationId: "",
       note: "",
     },
   });
 
   const locationId = form.watch("locationId");
+
+  useEffect(() => {
+    if (!locationId && locations.length > 0) {
+      form.setValue("locationId", locations[0].id);
+    }
+  }, [locationId, locations, form]);
 
   const onSubmit = async (values: PurchaseFormValues) => {
     const validRows = rows.filter((r) => r.itemId && Number(r.qty) > 0);
@@ -80,7 +95,8 @@ export default function NewPurchasePage() {
       return;
     }
 
-    const lineErr = validateTransactionLines(validRows, items);
+    const resolvedItems = Object.values(resolvedItemsById);
+    const lineErr = validateTransactionLines(validRows, resolvedItems);
 
     if (lineErr) {
       toast.error(lineErr);
@@ -125,16 +141,15 @@ export default function NewPurchasePage() {
                     <FormLabel>Supplier *</FormLabel>
                     <FormControl>
                       <SearchableCombobox
-                        options={suppliers
-                          .filter((s) => s.status === "active")
-                          .map((s) => ({
-                            value: s.id,
-                            label: `${s.code} — ${s.name}`,
-                            sublabel: s.contactNo,
-                          }))}
+                        options={suppliers.map((s) => ({
+                          value: s.id,
+                          label: `${s.code} — ${s.name}`,
+                          sublabel: s.contactNo,
+                        }))}
                         value={field.value}
                         onChange={field.onChange}
                         placeholder="Select supplier..."
+                        isLoading={isLoadingSuppliers}
                         error={Boolean(fieldState.error)}
                       />
                     </FormControl>
@@ -150,7 +165,7 @@ export default function NewPurchasePage() {
                   <FormItem>
                     <FormLabel>Invoice No *</FormLabel>
                     <FormControl>
-                      <Input placeholder="e.g. PUR-2026-002" {...field} />
+                      <Input placeholder="e.g. INV-0001" {...field} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -179,16 +194,15 @@ export default function NewPurchasePage() {
                     <FormLabel>Warehouse *</FormLabel>
                     <FormControl>
                       <SearchableCombobox
-                        options={locations
-                          .filter((l) => l.status === "active")
-                          .map((l) => ({
-                            value: l.id,
-                            label: `${l.code} — ${l.name}`,
-                            sublabel: l.address,
-                          }))}
+                        options={locations.map((l) => ({
+                          value: l.id,
+                          label: `${l.code} — ${l.name}`,
+                          sublabel: l.address,
+                        }))}
                         value={field.value}
                         onChange={field.onChange}
                         placeholder="Select warehouse..."
+                        isLoading={isLoadingLocations}
                         error={Boolean(fieldState.error)}
                       />
                     </FormControl>
@@ -223,8 +237,8 @@ export default function NewPurchasePage() {
               <LineItemsEditor
                 rows={rows}
                 onChange={setRows}
-                items={items}
                 locationId={locationId}
+                onResolvedItemsChange={setResolvedItemsById}
               />
             </CardContent>
           </Card>

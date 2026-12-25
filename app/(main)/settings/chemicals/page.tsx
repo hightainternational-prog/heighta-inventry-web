@@ -38,8 +38,6 @@ import type { Chemical } from "@/types/inventory";
 
 const chemicalSchema = z.object({
   name: z.string().min(1, "Chemical name is required"),
-  casNo: z.string().optional(),
-  description: z.string().optional(),
 });
 
 type ChemicalFormValues = z.infer<typeof chemicalSchema>;
@@ -57,12 +55,12 @@ export default function ChemicalsSettingsPage() {
 
   const form = useForm<ChemicalFormValues>({
     resolver: zodResolver(chemicalSchema),
-    defaultValues: { name: "", casNo: "", description: "" },
+    defaultValues: { name: "" },
   });
 
   const openNew = () => {
     setEditing(null);
-    form.reset({ name: "", casNo: "", description: "" });
+    form.reset({ name: "" });
     setModalOpen(true);
   };
 
@@ -70,8 +68,6 @@ export default function ChemicalsSettingsPage() {
     setEditing(chemical);
     form.reset({
       name: chemical.name,
-      casNo: chemical.casNo || "",
-      description: chemical.description || "",
     });
     setModalOpen(true);
   };
@@ -80,8 +76,6 @@ export default function ChemicalsSettingsPage() {
     await saveChemical.mutateAsync({
       id: editing?.id,
       name: values.name,
-      casNo: values.casNo,
-      description: values.description,
     });
     setModalOpen(false);
   };
@@ -91,24 +85,6 @@ export default function ChemicalsSettingsPage() {
       accessorKey: "name",
       header: "Chemical Name",
       cell: ({ row }) => <span className="font-medium">{row.original.name}</span>,
-    },
-    {
-      accessorKey: "casNo",
-      header: "CAS No",
-      cell: ({ row }) => (
-        <span className="font-mono text-xs text-slate-600 dark:text-slate-400">
-          {row.original.casNo || "—"}
-        </span>
-      ),
-    },
-    {
-      accessorKey: "description",
-      header: "Description",
-      cell: ({ row }) => (
-        <span className="text-slate-600 dark:text-slate-400">
-          {row.original.description || "—"}
-        </span>
-      ),
     },
     {
       id: "actions",
@@ -190,32 +166,6 @@ export default function ChemicalsSettingsPage() {
                     <FormLabel>Chemical Name *</FormLabel>
                     <FormControl>
                       <Input placeholder="e.g. Methanol" {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="casNo"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>CAS No</FormLabel>
-                    <FormControl>
-                      <Input placeholder="e.g. 67-56-1" {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="description"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Description</FormLabel>
-                    <FormControl>
-                      <Input placeholder="Optional notes" {...field} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
