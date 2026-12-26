@@ -172,6 +172,15 @@ export interface DashboardSummary {
     date: string;
     createdAt: string;
   }>;
+  lowStocks?: Array<{
+    itemId: string;
+    itemCode: string;
+    itemName: string;
+    uom: string;
+    isLoose: boolean;
+    totalQty: string;
+    threshold: string;
+  }>;
 }
 
 export interface TransactionLineItem {

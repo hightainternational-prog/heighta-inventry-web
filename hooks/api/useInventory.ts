@@ -127,7 +127,12 @@ const normalizeItem = (row: any): Item => {
     isLoose,
     canConvertToLoose: !isLoose && looseEq !== null && looseEq > 0,
     looseEquivalent: !isLoose ? looseEq : null,
-    reorderLevel: row.reorderLevel ?? null,
+    reorderLevel:
+      row.lowStockAlertLevel !== null && row.lowStockAlertLevel !== undefined
+        ? Number(row.lowStockAlertLevel)
+        : row.reorderLevel !== null && row.reorderLevel !== undefined
+          ? Number(row.reorderLevel)
+          : null,
     isActive: typeof row?.isActive === "boolean" ? row.isActive : status === "active",
     status,
     createdAt: row.createdAt ?? new Date().toISOString(),

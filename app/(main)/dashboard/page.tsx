@@ -5,6 +5,7 @@ import React from "react";
 import Link from "next/link";
 
 import {
+  AlertTriangle,
   ArrowLeftRight,
   Building2,
   Factory,
@@ -44,6 +45,7 @@ export default function DashboardPage() {
 
   const stockByLocation = summary?.stockByLocation ?? [];
   const recentMovements = summary?.recentMovements ?? [];
+  const lowStocks = summary?.lowStocks ?? [];
 
   const totalCards = [
     {
@@ -368,6 +370,67 @@ export default function DashboardPage() {
               </CardContent>
             </Card>
           </div>
+
+          {/* Low Stock Alerts */}
+          <Card className="border-[#E3E8F0] dark:border-slate-800">
+            <CardHeader className="flex flex-row items-center justify-between pb-3">
+              <CardTitle className="flex items-center gap-2 text-base font-semibold text-[#0D3C75] dark:text-slate-100">
+                <AlertTriangle className="h-4 w-4 text-[#B26A00]" />
+                Low Stock Alerts
+              </CardTitle>
+              <Link
+                href="/items"
+                className="text-xs font-semibold text-[var(--brand-primary)] hover:underline"
+              >
+                View Items
+              </Link>
+            </CardHeader>
+            <CardContent>
+              {lowStocks.length === 0 ? (
+                <p className="py-6 text-center text-sm text-slate-500">
+                  All items are above their low stock thresholds.
+                </p>
+              ) : (
+                <div className="overflow-x-auto rounded-md border border-[#E3E8F0] dark:border-slate-800">
+                  <table className="w-full text-xs">
+                    <thead className="bg-[#EBF3FC] dark:bg-slate-800 font-semibold uppercase text-[#0D3C75] dark:text-slate-200">
+                      <tr>
+                        <th className="px-3 py-2 text-left">Item Code</th>
+                        <th className="px-3 py-2 text-left">Item Name</th>
+                        <th className="px-3 py-2 text-left">UOM</th>
+                        <th className="px-3 py-2 text-right">Current Qty</th>
+                        <th className="px-3 py-2 text-right">Alert Level</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E3E8F0] dark:divide-slate-800">
+                      {lowStocks.map((item) => (
+                        <tr key={item.itemId}>
+                          <td className="px-3 py-2 font-mono font-medium">
+                            <Link
+                              href={`/items/${item.itemId}/edit`}
+                              className="text-[var(--brand-primary)] hover:underline"
+                            >
+                              {item.itemCode}
+                            </Link>
+                          </td>
+                          <td className="px-3 py-2 font-medium">
+                            {item.itemName}
+                          </td>
+                          <td className="px-3 py-2">{item.uom}</td>
+                          <td className="px-3 py-2 text-right font-semibold tabular-nums text-[#C62828]">
+                            {item.totalQty}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums text-slate-600 dark:text-slate-300">
+                            {item.threshold}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
         </>
       )}
     </div>
