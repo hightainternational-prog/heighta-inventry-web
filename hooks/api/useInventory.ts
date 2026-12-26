@@ -661,6 +661,10 @@ export function useSaveItem() {
           data.looseEquivalent === undefined
             ? null
             : String(data.looseEquivalent),
+        lowStockAlertLevel:
+          data.reorderLevel !== null && data.reorderLevel !== undefined
+            ? String(data.reorderLevel)
+            : null,
       };
 
       const res = data.id
